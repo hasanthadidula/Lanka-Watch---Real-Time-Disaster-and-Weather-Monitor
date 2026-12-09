@@ -1,0 +1,6 @@
+{
+  "name": "LankaWatch — Sri Lanka Disaster & Weather Monitor",
+  "description": "Real-time disaster advisories, river basin flood gauges, landslide early warnings, and meteorological alerts across all 25 districts of Sri Lanka.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
