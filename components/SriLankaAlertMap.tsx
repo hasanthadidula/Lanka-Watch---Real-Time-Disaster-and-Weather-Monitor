@@ -30,15 +30,9 @@ import {
   type SriLankaDistrict,
 } from '@/types/disaster';
 
-interface DistrictGeoDefinition {
-  name: SriLankaDistrict;
-  centroid: [number, number];
-  coordinates: [number, number][];
-}
-
 const SRI_LANKA_BOUNDS: [[number, number], [number, number]] = [
-  [5.8, 79.35],
-  [9.95, 82.05],
+  [5.85, 79.45],
+  [9.9, 81.95],
 ];
 
 const ADMIN_Z_ORDER: Record<string, number> = {
@@ -49,379 +43,87 @@ const ADMIN_Z_ORDER: Record<string, number> = {
   ds_division: 4,
 };
 
-const DISTRICT_GEO_DEFINITIONS: DistrictGeoDefinition[] = [
-  {
-    name: 'Jaffna',
-    centroid: [9.66, 80.06],
-    coordinates: [
-      [79.82, 9.68],
-      [80.02, 9.82],
-      [80.24, 9.83],
-      [80.32, 9.66],
-      [80.2, 9.52],
-      [80.04, 9.48],
-      [79.88, 9.54],
-      [79.82, 9.68],
-    ],
-  },
-  {
-    name: 'Kilinochchi',
-    centroid: [9.38, 80.22],
-    coordinates: [
-      [79.88, 9.54],
-      [80.04, 9.48],
-      [80.2, 9.52],
-      [80.42, 9.48],
-      [80.52, 9.26],
-      [80.26, 9.2],
-      [79.96, 9.28],
-      [79.92, 9.42],
-      [79.88, 9.54],
-    ],
-  },
-  {
-    name: 'Mullaitivu',
-    centroid: [9.18, 80.56],
-    coordinates: [
-      [80.42, 9.48],
-      [80.66, 9.32],
-      [80.84, 9.04],
-      [80.72, 8.94],
-      [80.42, 8.94],
-      [80.32, 9.1],
-      [80.26, 9.2],
-      [80.52, 9.26],
-      [80.42, 9.48],
-    ],
-  },
-  {
-    name: 'Mannar',
-    centroid: [8.92, 80.04],
-    coordinates: [
-      [79.96, 9.28],
-      [80.26, 9.2],
-      [80.32, 9.1],
-      [80.22, 8.76],
-      [79.94, 8.58],
-      [79.8, 8.82],
-      [79.78, 9.08],
-      [79.96, 9.28],
-    ],
-  },
-  {
-    name: 'Vavuniya',
-    centroid: [8.85, 80.46],
-    coordinates: [
-      [80.26, 9.2],
-      [80.32, 9.1],
-      [80.42, 8.94],
-      [80.72, 8.94],
-      [80.62, 8.74],
-      [80.4, 8.62],
-      [80.22, 8.76],
-      [80.26, 9.2],
-    ],
-  },
-  {
-    name: 'Trincomalee',
-    centroid: [8.6, 81.04],
-    coordinates: [
-      [80.72, 8.94],
-      [80.84, 9.04],
-      [81.14, 8.72],
-      [81.4, 8.42],
-      [81.24, 8.22],
-      [80.96, 8.34],
-      [80.62, 8.74],
-      [80.72, 8.94],
-    ],
-  },
-  {
-    name: 'Anuradhapura',
-    centroid: [8.32, 80.42],
-    coordinates: [
-      [79.94, 8.58],
-      [80.22, 8.76],
-      [80.4, 8.62],
-      [80.62, 8.74],
-      [80.96, 8.34],
-      [80.82, 8.0],
-      [80.44, 7.92],
-      [80.08, 8.1],
-      [79.94, 8.36],
-      [79.94, 8.58],
-    ],
-  },
-  {
-    name: 'Puttalam',
-    centroid: [8.04, 79.86],
-    coordinates: [
-      [79.8, 8.82],
-      [79.94, 8.58],
-      [79.94, 8.36],
-      [80.08, 8.1],
-      [80.02, 7.56],
-      [79.84, 7.28],
-      [79.72, 7.66],
-      [79.68, 8.24],
-      [79.8, 8.82],
-    ],
-  },
-  {
-    name: 'Polonnaruwa',
-    centroid: [8.0, 81.04],
-    coordinates: [
-      [80.96, 8.34],
-      [81.24, 8.22],
-      [81.32, 7.96],
-      [81.16, 7.76],
-      [80.84, 7.78],
-      [80.82, 8.0],
-      [80.96, 8.34],
-    ],
-  },
-  {
-    name: 'Kurunegala',
-    centroid: [7.66, 80.28],
-    coordinates: [
-      [80.08, 8.1],
-      [80.44, 7.92],
-      [80.58, 7.66],
-      [80.46, 7.36],
-      [80.14, 7.3],
-      [79.98, 7.46],
-      [80.02, 7.56],
-      [80.08, 8.1],
-    ],
-  },
-  {
-    name: 'Matale',
-    centroid: [7.68, 80.66],
-    coordinates: [
-      [80.44, 7.92],
-      [80.82, 8.0],
-      [80.84, 7.78],
-      [80.86, 7.54],
-      [80.58, 7.42],
-      [80.58, 7.66],
-      [80.44, 7.92],
-    ],
-  },
-  {
-    name: 'Batticaloa',
-    centroid: [7.8, 81.46],
-    coordinates: [
-      [81.24, 8.22],
-      [81.4, 8.42],
-      [81.68, 7.96],
-      [81.76, 7.54],
-      [81.56, 7.38],
-      [81.3, 7.64],
-      [81.16, 7.76],
-      [81.32, 7.96],
-      [81.24, 8.22],
-    ],
-  },
-  {
-    name: 'Ampara',
-    centroid: [7.14, 81.54],
-    coordinates: [
-      [81.16, 7.76],
-      [81.3, 7.64],
-      [81.56, 7.38],
-      [81.76, 7.54],
-      [81.88, 7.06],
-      [81.72, 6.54],
-      [81.44, 6.52],
-      [81.26, 6.96],
-      [81.1, 7.36],
-      [81.16, 7.76],
-    ],
-  },
-  {
-    name: 'Gampaha',
-    centroid: [7.18, 80.02],
-    coordinates: [
-      [79.84, 7.28],
-      [80.02, 7.56],
-      [79.98, 7.46],
-      [80.14, 7.3],
-      [80.22, 6.98],
-      [79.88, 6.96],
-      [79.82, 7.12],
-      [79.84, 7.28],
-    ],
-  },
-  {
-    name: 'Kegalle',
-    centroid: [7.12, 80.34],
-    coordinates: [
-      [80.14, 7.3],
-      [80.46, 7.36],
-      [80.52, 7.04],
-      [80.36, 6.84],
-      [80.22, 6.98],
-      [80.14, 7.3],
-    ],
-  },
-  {
-    name: 'Kandy',
-    centroid: [7.28, 80.68],
-    coordinates: [
-      [80.58, 7.66],
-      [80.58, 7.42],
-      [80.86, 7.54],
-      [80.94, 7.26],
-      [80.78, 7.04],
-      [80.52, 7.04],
-      [80.46, 7.36],
-      [80.58, 7.66],
-    ],
-  },
-  {
-    name: 'Colombo',
-    centroid: [6.88, 80.02],
-    coordinates: [
-      [79.88, 6.96],
-      [80.22, 6.98],
-      [80.22, 6.8],
-      [80.08, 6.72],
-      [79.84, 6.76],
-      [79.88, 6.96],
-    ],
-  },
-  {
-    name: 'Nuwara Eliya',
-    centroid: [6.96, 80.68],
-    coordinates: [
-      [80.52, 7.04],
-      [80.78, 7.04],
-      [80.94, 7.26],
-      [80.92, 6.82],
-      [80.72, 6.74],
-      [80.48, 6.78],
-      [80.36, 6.84],
-      [80.52, 7.04],
-    ],
-  },
-  {
-    name: 'Badulla',
-    centroid: [7.26, 81.02],
-    coordinates: [
-      [80.86, 7.54],
-      [80.84, 7.78],
-      [81.16, 7.76],
-      [81.1, 7.36],
-      [81.08, 6.86],
-      [80.92, 6.82],
-      [80.94, 7.26],
-      [80.86, 7.54],
-    ],
-  },
-  {
-    name: 'Kalutara',
-    centroid: [6.58, 80.1],
-    coordinates: [
-      [79.84, 6.76],
-      [80.08, 6.72],
-      [80.22, 6.8],
-      [80.34, 6.56],
-      [80.2, 6.38],
-      [79.96, 6.46],
-      [79.84, 6.76],
-    ],
-  },
-  {
-    name: 'Ratnapura',
-    centroid: [6.62, 80.48],
-    coordinates: [
-      [80.22, 6.98],
-      [80.36, 6.84],
-      [80.48, 6.78],
-      [80.72, 6.74],
-      [80.86, 6.54],
-      [80.74, 6.28],
-      [80.42, 6.28],
-      [80.34, 6.56],
-      [80.22, 6.8],
-      [80.08, 6.72],
-      [80.22, 6.98],
-    ],
-  },
-  {
-    name: 'Monaragala',
-    centroid: [6.8, 81.14],
-    coordinates: [
-      [80.92, 6.82],
-      [81.08, 6.86],
-      [81.1, 7.36],
-      [81.26, 6.96],
-      [81.44, 6.52],
-      [81.22, 6.36],
-      [80.86, 6.54],
-      [80.72, 6.74],
-      [80.92, 6.82],
-    ],
-  },
-  {
-    name: 'Galle',
-    centroid: [6.22, 80.22],
-    coordinates: [
-      [79.96, 6.46],
-      [80.2, 6.38],
-      [80.34, 6.56],
-      [80.42, 6.28],
-      [80.36, 5.98],
-      [80.12, 6.08],
-      [79.96, 6.46],
-    ],
-  },
-  {
-    name: 'Matara',
-    centroid: [6.1, 80.56],
-    coordinates: [
-      [80.42, 6.28],
-      [80.74, 6.28],
-      [80.76, 5.98],
-      [80.56, 5.92],
-      [80.36, 5.98],
-      [80.42, 6.28],
-    ],
-  },
-  {
-    name: 'Hambantota',
-    centroid: [6.24, 81.08],
-    coordinates: [
-      [80.74, 6.28],
-      [80.86, 6.54],
-      [81.22, 6.36],
-      [81.44, 6.52],
-      [81.3, 6.2],
-      [81.04, 6.06],
-      [80.76, 5.98],
-      [80.74, 6.28],
-    ],
-  },
-];
+const DISTRICT_PIN_POINTS: Record<SriLankaDistrict, [number, number]> = {
+  Colombo: [6.9271, 79.8612],
+  Gampaha: [7.084, 79.9939],
+  Kalutara: [6.5854, 79.9607],
+  Kandy: [7.2906, 80.6337],
+  Matale: [7.4675, 80.6234],
+  'Nuwara Eliya': [6.9497, 80.7891],
+  Galle: [6.0535, 80.221],
+  Matara: [5.9549, 80.555],
+  Hambantota: [6.1429, 81.1212],
+  Jaffna: [9.6615, 80.0255],
+  Kilinochchi: [9.3803, 80.377],
+  Mannar: [8.981, 79.9044],
+  Mullaitivu: [9.2671, 80.8142],
+  Vavuniya: [8.7542, 80.4982],
+  Trincomalee: [8.5874, 81.2152],
+  Batticaloa: [7.731, 81.6747],
+  Ampara: [7.2975, 81.682],
+  Kurunegala: [7.4863, 80.3647],
+  Puttalam: [8.0408, 79.8394],
+  Anuradhapura: [8.3114, 80.4037],
+  Polonnaruwa: [7.9403, 81.0188],
+  Badulla: [6.9934, 81.055],
+  Monaragala: [6.8728, 81.3507],
+  Ratnapura: [6.6828, 80.3992],
+  Kegalle: [7.2513, 80.3464],
+};
 
 const DISTRICT_CENTROID_LOOKUP = new Map<string, [number, number]>(
-  DISTRICT_GEO_DEFINITIONS.map((d) => [d.name, d.centroid])
+  Object.entries(DISTRICT_PIN_POINTS)
 );
 
 const STATION_COORDS: Record<string, [number, number]> = {
-  'Nagalagam Street': [6.9569, 79.8781],
-  Hanwella: [6.9097, 80.0842],
-  Ratnapura: [6.6828, 80.4036],
-  Putupaula: [6.592, 80.068],
-  Glencourse: [6.976, 80.184],
-  Baddegama: [6.185, 80.193],
-  Dunamale: [7.129, 80.084],
-  Panadugama: [6.084, 80.506],
-  Moragaswewa: [7.651, 80.264],
-  Peradeniya: [7.269, 80.595],
-  Manampitiya: [7.915, 81.087],
-  Moraketiya: [6.284, 80.868],
-  Thanthirimale: [8.579, 80.285],
+  Thawalama: [6.3404, 80.33],
+  Putupaula: [6.6145, 80.0622],
+  Panadugama: [6.1111, 80.4838],
+  Thalgahagoda: [6.0103, 80.5323],
+  Talgahagoda: [6.0103, 80.5323],
+  Wellawaya: [6.696, 81.1122],
+  'Nagalagam Street': [6.9581, 79.8786],
+  Katharagama: [6.4174, 81.3312],
+  Thanamalwila: [6.4687, 81.1332],
+  Siyambalanduwa: [6.9046, 81.5449],
+  Thaldena: [7.0906, 81.049],
+  Ellagawa: [6.7314, 80.2179],
+  Baddegama: [6.1736, 80.1758],
+  Badalgama: [7.3008, 79.984],
+  Norwood: [6.8402, 80.6112],
+  Hanwella: [6.9094, 80.0832],
+  Moraketiya: [6.3443, 80.9013],
+  Padiyathalawa: [7.3821, 81.1951],
+  Pitabeddara: [6.2137, 80.4765],
+  'Kuda Oya': [6.5209, 81.127],
+  Kudaoya: [6.5209, 81.127],
+  Magura: [6.5136, 80.2446],
+  Moragaswewa: [7.7111, 80.0002],
+  Kithulgala: [6.9913, 80.4194],
+  Kitulgala: [6.9913, 80.4194],
+  Giriulla: [7.3316, 80.1242],
+  Glencourse: [6.9766, 80.1941],
+  Nakkala: [6.8953, 81.2973],
+  Urawa: [6.2366, 80.5719],
+  'Yaka Wewa': [8.725, 80.6822],
+  Yakawewa: [8.725, 80.6822],
+  'Kalawellawa (Millakanda)': [6.6306, 80.1606],
+  Kalawellawa: [6.6306, 80.1606],
+  Millakanda: [6.6306, 80.1606],
+  Deraniyagala: [6.9262, 80.3396],
+  Rathnapura: [6.6788, 80.3972],
+  Ratnapura: [6.6788, 80.3972],
+  Dunamale: [7.1199, 80.0879],
+  Nawalapitiya: [7.0499, 80.5379],
+  Holombuwa: [7.1842, 80.2786],
+  Horowpothana: [8.5771, 80.8808],
+  Peradeniya: [7.269, 80.5924],
+  Ampara: [7.2911, 81.6701],
+  Manampitiya: [7.9137, 81.0917],
+  Galgamuwa: [7.9693, 80.2623],
+  Weraganthota: [7.3174, 80.9884],
+  Weragantota: [7.3174, 80.9884],
+  Thanthirimale: [8.5908, 80.2804],
 };
 
 const LAYER_OPTIONS: { id: MapLayerFilter; label: string }[] = [
@@ -650,6 +352,100 @@ function createGaugeTooltipNode(gauge: RiverGauge): HTMLElement {
   return wrapper;
 }
 
+function createDistrictPinPopupNode(
+  insight: DistrictInsight,
+  coords: [number, number]
+): HTMLElement {
+  const wrapper = document.createElement('div');
+  wrapper.className = 'space-y-1.5 min-w-[190px] max-w-[240px]';
+
+  const header = document.createElement('div');
+  header.className = 'flex items-center justify-between gap-2';
+  const title = document.createElement('span');
+  title.className = 'font-semibold text-slate-100 text-xs';
+  title.textContent = `${insight.district} District`;
+  header.appendChild(title);
+
+  const gps = document.createElement('span');
+  gps.className = 'font-mono text-[10px] text-slate-400';
+  gps.textContent = `${coords[0].toFixed(2)}°N, ${coords[1].toFixed(2)}°E`;
+  header.appendChild(gps);
+  wrapper.appendChild(header);
+
+  const palette = SEVERITY_COLORS[insight.severity];
+  const badge = document.createElement('div');
+  badge.className = 'text-[11px] font-semibold';
+  badge.style.color = insight.severity === 'none' ? '#94a3b8' : palette.stroke;
+  badge.textContent = `${palette.label} · ${insight.advisoryCount} ${
+    insight.advisoryCount === 1 ? 'advisory' : 'advisories'
+  }`;
+  wrapper.appendChild(badge);
+
+  if (insight.topTitle) {
+    const headline = document.createElement('div');
+    headline.className = 'text-[11px] text-slate-300 leading-snug';
+    headline.textContent = insight.topTitle;
+    wrapper.appendChild(headline);
+  }
+
+  if (insight.highestGaugeStatus) {
+    const river = document.createElement('div');
+    river.className = 'text-[11px] text-sky-300';
+    river.textContent = `River gauge: ${insight.highestGaugeStatus} (${insight.gaugeCount})`;
+    wrapper.appendChild(river);
+  }
+
+  if (insight.topSourceUrl) {
+    const safeUrl = sanitizeExternalUrl(insight.topSourceUrl, AGENCY_METADATA.dmc.directReportsUrl);
+    const linkMeta = describeOfficialLink(safeUrl);
+    const link = document.createElement('a');
+    link.href = safeUrl;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    link.className =
+      'inline-flex items-center gap-1 pt-0.5 text-[11px] font-medium text-sky-400 hover:text-sky-300 underline underline-offset-2';
+    link.textContent = `${linkMeta.label} ↗`;
+    wrapper.appendChild(link);
+  }
+
+  return wrapper;
+}
+
+function createDistrictPinIconHtml(
+  insight: DistrictInsight,
+  isSelected: boolean
+): string {
+  const palette = SEVERITY_COLORS[insight.severity];
+  const fill =
+    insight.severity === 'none'
+      ? isSelected
+        ? '#38bdf8'
+        : '#334155'
+      : palette.stroke;
+  const stroke = isSelected ? '#38bdf8' : '#020617';
+  const showPulse =
+    insight.severity === 'severe' || insight.severity === 'warning' || isSelected;
+  const ringColor = isSelected ? '#38bdf8' : palette.stroke;
+  const countBadge =
+    insight.advisoryCount > 0
+      ? `<text x="12" y="13.2" text-anchor="middle" font-family="ui-monospace, monospace" font-size="8.5" font-weight="700" fill="#020617">${
+          insight.advisoryCount > 9 ? '9+' : insight.advisoryCount
+        }</text>`
+      : `<circle cx="12" cy="10.5" r="3" fill="${
+          insight.severity === 'none' ? '#94a3b8' : '#020617'
+        }" />`;
+
+  return `<div style="position:relative;width:24px;height:30px;display:flex;align-items:center;justify-content:center;${
+    isSelected ? 'transform:scale(1.16);transform-origin:12px 28px;' : ''
+  }">${
+    showPulse
+      ? `<span class="lankawatch-pin-pulse" style="position:absolute;bottom:0;left:50%;width:12px;height:12px;margin-left:-6px;border-radius:9999px;background:${ringColor};pointer-events:none;"></span>`
+      : ''
+  }<svg width="24" height="30" viewBox="0 0 24 30" fill="none" xmlns="http://www.w3.org/2000/svg" style="filter:drop-shadow(0 2px 4px rgba(2,6,23,0.85));"><path d="M12 1.5C6.75 1.5 2.5 5.75 2.5 11C2.5 17.8 12 28.5 12 28.5C12 28.5 21.5 17.8 21.5 11C21.5 5.75 17.25 1.5 12 1.5Z" fill="${fill}" stroke="${stroke}" stroke-width="${
+    isSelected ? '2' : '1.6'
+  }"/>${countBadge}</svg></div>`;
+}
+
 interface SriLankaAlertMapProps {
   advisories: Advisory[];
   riverGauges: RiverGauge[];
@@ -679,6 +475,8 @@ export default function SriLankaAlertMap({
   const [basemap, setBasemap] = useState<BasemapStyle>('esri-dark');
   const [placeQuery, setPlaceQuery] = useState<string>('');
   const [searchFocused, setSearchFocused] = useState<boolean>(false);
+  const [districtBoundaries, setDistrictBoundaries] =
+    useState<GeoJSON.FeatureCollection | null>(null);
 
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const leafletRef = useRef<typeof LeafletNS | null>(null);
@@ -687,6 +485,7 @@ export default function SriLankaAlertMap({
   const baseDistrictLayerRef = useRef<LeafletNS.GeoJSON | null>(null);
   const geoHazardLayerRef = useRef<LeafletNS.GeoJSON | null>(null);
   const highlightLayerRef = useRef<LeafletNS.GeoJSON | null>(null);
+  const districtPinLayerRef = useRef<LeafletNS.LayerGroup | null>(null);
   const gaugeLayerGroupRef = useRef<LeafletNS.LayerGroup | null>(null);
 
   const selectedDistrictRef = useRef<string | null>(selectedDistrict);
@@ -904,7 +703,7 @@ export default function SriLankaAlertMap({
     const map = mapInstanceRef.current;
     if (!L || !map) return;
 
-    // 1. Base 25-District interactive layer (always available for district clicking & fallback shading)
+    // 1. Official 25-District boundary polygons (aligned directly to Esri basemap)
     if (baseDistrictLayerRef.current) {
       baseDistrictLayerRef.current.remove();
       baseDistrictLayerRef.current = null;
@@ -913,68 +712,63 @@ export default function SriLankaAlertMap({
     const filteredGeoFeatures = geoFeatures.filter((f) => matchesHazardLayer(f, activeLayer));
     const hasHighResGeo = filteredGeoFeatures.length > 0;
 
-    const districtFeatureCollection: GeoJSON.FeatureCollection<
-      GeoJSON.Polygon,
-      { name: SriLankaDistrict }
-    > = {
-      type: 'FeatureCollection',
-      features: DISTRICT_GEO_DEFINITIONS.map((def) => ({
-        type: 'Feature',
-        properties: { name: def.name },
-        geometry: {
-          type: 'Polygon',
-          coordinates: [def.coordinates],
+    if (districtBoundaries && Array.isArray(districtBoundaries.features)) {
+      const baseLayer = L.geoJSON(districtBoundaries, {
+        style: (feature) => {
+          const distName = feature?.properties?.name as SriLankaDistrict | undefined;
+          const insight = distName ? insightsRef.current.get(distName) : undefined;
+          const severity: DistrictStatusLevel = insight?.severity ?? 'none';
+          const palette = SEVERITY_COLORS[severity];
+          const isSelected = Boolean(distName && selectedDistrictRef.current === distName);
+
+          return {
+            fillColor: palette.fillColor,
+            fillOpacity: hasHighResGeo
+              ? isSelected
+                ? 0.14
+                : 0.03
+              : isSelected
+                ? palette.hoverOpacity
+                : severity === 'none'
+                  ? 0.08
+                  : palette.fillOpacity,
+            color: isSelected
+              ? '#38bdf8'
+              : hasHighResGeo
+                ? '#334155'
+                : severity === 'none'
+                  ? '#475569'
+                  : palette.stroke,
+            weight: isSelected ? 2.2 : hasHighResGeo ? 0.85 : 1.15,
+            opacity: hasHighResGeo ? 0.65 : 0.85,
+          };
         },
-      })),
-    };
+        onEachFeature: (feature, layer) => {
+          const distName = feature.properties?.name as SriLankaDistrict;
+          const insight = insightsRef.current.get(distName);
+          if (insight && !hasHighResGeo) {
+            layer.bindTooltip(createDistrictTooltipNode(insight), {
+              sticky: true,
+              direction: 'top',
+              className: 'lankawatch-tooltip',
+            });
+          }
 
-    const baseLayer = L.geoJSON(districtFeatureCollection, {
-      style: (feature) => {
-        const distName = feature?.properties?.name as SriLankaDistrict | undefined;
-        const insight = distName ? insightsRef.current.get(distName) : undefined;
-        const severity: DistrictStatusLevel = insight?.severity ?? 'none';
-        const palette = SEVERITY_COLORS[severity];
-        const isSelected = Boolean(distName && selectedDistrictRef.current === distName);
-
-        return {
-          fillColor: palette.fillColor,
-          fillOpacity: hasHighResGeo
-            ? isSelected
-              ? 0.16
-              : 0.05
-            : isSelected
-              ? palette.hoverOpacity
-              : palette.fillOpacity,
-          color: isSelected ? '#38bdf8' : hasHighResGeo ? '#334155' : palette.stroke,
-          weight: isSelected ? 2.4 : hasHighResGeo ? 0.9 : 1.3,
-          opacity: hasHighResGeo ? 0.65 : 0.95,
-        };
-      },
-      onEachFeature: (feature, layer) => {
-        const distName = feature.properties.name as SriLankaDistrict;
-        const insight = insightsRef.current.get(distName);
-        if (insight && !hasHighResGeo) {
-          layer.bindTooltip(createDistrictTooltipNode(insight), {
-            sticky: true,
-            direction: 'top',
-            className: 'lankawatch-tooltip',
+          layer.on({
+            mouseover: () => setHoveredDistrict(distName),
+            mouseout: () => setHoveredDistrict((prev) => (prev === distName ? null : prev)),
+            click: () => {
+              setSelectedFeatureInfo(null);
+              setSelectedFeatureUrl(insight?.topSourceUrl ?? null);
+              const current = selectedDistrictRef.current;
+              onSelectDistrictRef.current(current === distName ? null : distName);
+            },
           });
-        }
+        },
+      }).addTo(map);
 
-        layer.on({
-          mouseover: () => setHoveredDistrict(distName),
-          mouseout: () => setHoveredDistrict((prev) => (prev === distName ? null : prev)),
-          click: () => {
-            setSelectedFeatureInfo(null);
-            setSelectedFeatureUrl(insight?.topSourceUrl ?? null);
-            const current = selectedDistrictRef.current;
-            onSelectDistrictRef.current(current === distName ? null : distName);
-          },
-        });
-      },
-    }).addTo(map);
-
-    baseDistrictLayerRef.current = baseLayer;
+      baseDistrictLayerRef.current = baseLayer;
+    }
 
     // 2. High-resolution GeoJSON hazard layers (sorted by ADMIN_Z_ORDER + Red on top)
     if (geoHazardLayerRef.current) {
@@ -1042,27 +836,20 @@ export default function SriLankaAlertMap({
       geoHazardLayerRef.current = geoLayer;
     }
 
-    // 3. Sky-blue Highlight Layer for selected district
+    // 3. Sky-blue Highlight Layer for selected district using verified boundary polygon
     if (highlightLayerRef.current) {
       highlightLayerRef.current.remove();
       highlightLayerRef.current = null;
     }
 
-    if (selectedDistrictRef.current) {
-      const def = DISTRICT_GEO_DEFINITIONS.find((d) => d.name === selectedDistrictRef.current);
-      if (def) {
-        const highlightCollection: GeoJSON.FeatureCollection<GeoJSON.Polygon> = {
+    if (selectedDistrictRef.current && districtBoundaries) {
+      const matchedFeature = districtBoundaries.features.find(
+        (f) => f.properties?.name === selectedDistrictRef.current
+      );
+      if (matchedFeature) {
+        const highlightCollection: GeoJSON.FeatureCollection = {
           type: 'FeatureCollection',
-          features: [
-            {
-              type: 'Feature',
-              properties: {},
-              geometry: {
-                type: 'Polygon',
-                coordinates: [def.coordinates],
-              },
-            },
-          ],
+          features: [matchedFeature],
         };
         highlightLayerRef.current = L.geoJSON(highlightCollection, {
           interactive: false,
@@ -1076,7 +863,61 @@ export default function SriLankaAlertMap({
       }
     }
 
-    // 4. River Gauge Markers on top (markerPane zIndex 600)
+    // 4. Real 25-District GPS Pin Points (anchored directly to verified Sri Lanka district coordinates)
+    if (districtPinLayerRef.current) {
+      districtPinLayerRef.current.clearLayers();
+    } else {
+      districtPinLayerRef.current = L.layerGroup().addTo(map);
+    }
+
+    const pinGroup = districtPinLayerRef.current;
+    for (const district of SRI_LANKA_DISTRICTS) {
+      const coords = DISTRICT_PIN_POINTS[district];
+      const insight = insightsRef.current.get(district);
+      if (!coords || !insight) continue;
+
+      const isSelected = selectedDistrictRef.current === district;
+      const pinIcon = L.divIcon({
+        className: 'lankawatch-pin-icon',
+        html: createDistrictPinIconHtml(insight, isSelected),
+        iconSize: [24, 30],
+        iconAnchor: [12, 28],
+        popupAnchor: [0, -24],
+      });
+
+      const pinMarker = L.marker(coords, {
+        icon: pinIcon,
+        pane: 'districtPins',
+        zIndexOffset: isSelected ? 500 : insight.advisoryCount > 0 ? 200 : 0,
+      });
+
+      pinMarker.bindTooltip(createDistrictTooltipNode(insight), {
+        direction: 'top',
+        offset: [0, -24],
+        className: 'lankawatch-tooltip',
+      });
+
+      pinMarker.bindPopup(createDistrictPinPopupNode(insight, coords), {
+        className: 'lankawatch-popup',
+      });
+
+      pinMarker.on({
+        mouseover: () => setHoveredDistrict(district),
+        mouseout: () => setHoveredDistrict((prev) => (prev === district ? null : prev)),
+        click: () => {
+          setSelectedFeatureInfo(
+            insight.topTitle ?? `${district} (${coords[0].toFixed(3)}°N, ${coords[1].toFixed(3)}°E)`
+          );
+          setSelectedFeatureUrl(insight.topSourceUrl ?? null);
+          const current = selectedDistrictRef.current;
+          onSelectDistrictRef.current(current === district ? null : district);
+        },
+      });
+
+      pinMarker.addTo(pinGroup);
+    }
+
+    // 5. River Gauge Markers on top (markerPane zIndex 600)
     if (gaugeLayerGroupRef.current) {
       gaugeLayerGroupRef.current.clearLayers();
     } else {
@@ -1101,7 +942,7 @@ export default function SriLankaAlertMap({
 
         const pinColor = GAUGE_PIN_COLORS[gauge.alert_status];
         const marker = L.circleMarker(coords, {
-          radius: gauge.alert_status === 'Major Flood' ? 7 : 5.5,
+          radius: gauge.alert_status === 'Major Flood' ? 7 : 5,
           fillColor: pinColor,
           color: '#020617',
           weight: 1.5,
@@ -1133,7 +974,7 @@ export default function SriLankaAlertMap({
         marker.addTo(group);
       }
     }
-  }, [activeLayer, geoFeatures, riverGauges]);
+  }, [activeLayer, districtBoundaries, geoFeatures, riverGauges]);
 
   // Initialize Leaflet safely from CDN on client mount
   useEffect(() => {
@@ -1277,10 +1118,13 @@ export default function SriLankaAlertMap({
           mapEl.removeEventListener('gesturechange', onGestureChange);
         };
 
-        // Dedicated non-blocking labels pane above polygons (mirrors weather-api-nine-rho.vercel.app)
+        // Dedicated panes: non-blocking labels (450), district GPS pins (550), river gauges (600)
         const labelsPane = map.createPane('labels');
         labelsPane.style.zIndex = '450';
         labelsPane.style.pointerEvents = 'none';
+
+        const districtPinsPane = map.createPane('districtPins');
+        districtPinsPane.style.zIndex = '550';
 
         map.fitBounds(SRI_LANKA_BOUNDS, { padding: [16, 16] });
         mapInstanceRef.current = map;
@@ -1330,6 +1174,10 @@ export default function SriLankaAlertMap({
         highlightLayerRef.current.remove();
         highlightLayerRef.current = null;
       }
+      if (districtPinLayerRef.current) {
+        districtPinLayerRef.current.clearLayers();
+        districtPinLayerRef.current = null;
+      }
       if (gaugeLayerGroupRef.current) {
         gaugeLayerGroupRef.current.clearLayers();
         gaugeLayerGroupRef.current = null;
@@ -1343,6 +1191,23 @@ export default function SriLankaAlertMap({
   }, []);
 
   useEffect(() => {
+    let active = true;
+    fetch('/data/sri-lanka-districts.geojson')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: GeoJSON.FeatureCollection | null) => {
+        if (active && data && Array.isArray(data.features)) {
+          setDistrictBoundaries(data);
+        }
+      })
+      .catch(() => {
+        // District pin points remain active even if boundary polygons fail to load
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
     if (!isMapReady) return;
     applyBasemapLayer(basemap);
   }, [isMapReady, basemap, applyBasemapLayer]);
@@ -1350,7 +1215,7 @@ export default function SriLankaAlertMap({
   useEffect(() => {
     if (!isMapReady) return;
     renderMapOverlays();
-  }, [isMapReady, renderMapOverlays, districtInsights, selectedDistrict]);
+  }, [isMapReady, renderMapOverlays, districtInsights, selectedDistrict, districtBoundaries]);
 
   const handleResetView = () => {
     setSelectedFeatureInfo(null);
@@ -1411,8 +1276,8 @@ export default function SriLankaAlertMap({
               </h2>
               <p className="text-[11px] text-slate-400">
                 {geoFeatures.length > 0
-                  ? `${geoFeatures.length} active spatial hazard polygons · 25 districts`
-                  : '25 districts · Esri ArcGIS basemap'}
+                  ? `${geoFeatures.length} active spatial hazard polygons · 25 district pins`
+                  : '25 verified district pins & boundaries · Esri ArcGIS basemap'}
               </p>
             </div>
             {selectedDistrict && (
@@ -1740,7 +1605,7 @@ export default function SriLankaAlertMap({
             <>
               <span className="font-mono text-[11px] text-slate-400 truncate">
                 {selectedFeatureInfo ??
-                  'Click any district polygon, hazard zone, or river gauge pin to filter alerts.'}
+                  'Click any district pin, boundary, or river gauge pin to filter alerts.'}
               </span>
               {selectedFeatureUrl ? (
                 <a

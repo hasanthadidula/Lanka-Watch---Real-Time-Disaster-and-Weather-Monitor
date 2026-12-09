@@ -1,5 +1,7 @@
 import { createClient } from '@supabase/supabase-js';
 import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
 import {
   SRI_LANKA_DISTRICTS,
   type Advisory,
@@ -67,72 +69,83 @@ const PROVINCE_DISTRICTS: Record<string, string[]> = {
 };
 
 const DISTRICT_CENTROIDS: Record<string, [number, number]> = {
-  Jaffna: [9.66, 80.06],
-  Kilinochchi: [9.38, 80.22],
-  Mullaitivu: [9.18, 80.56],
-  Mannar: [8.92, 80.04],
-  Vavuniya: [8.85, 80.46],
-  Trincomalee: [8.6, 81.04],
-  Anuradhapura: [8.32, 80.42],
-  Puttalam: [8.04, 79.86],
-  Polonnaruwa: [8.0, 81.04],
-  Kurunegala: [7.66, 80.28],
-  Matale: [7.68, 80.66],
-  Batticaloa: [7.8, 81.46],
-  Ampara: [7.14, 81.54],
-  Gampaha: [7.18, 80.02],
-  Kegalle: [7.12, 80.34],
-  Kandy: [7.28, 80.68],
-  Colombo: [6.88, 80.02],
-  'Nuwara Eliya': [6.96, 80.68],
-  Badulla: [7.26, 81.02],
-  Kalutara: [6.58, 80.1],
-  Ratnapura: [6.62, 80.48],
-  Monaragala: [6.8, 81.14],
-  Galle: [6.22, 80.22],
-  Matara: [6.1, 80.56],
-  Hambantota: [6.24, 81.08],
+  Colombo: [6.9271, 79.8612],
+  Gampaha: [7.084, 79.9939],
+  Kalutara: [6.5854, 79.9607],
+  Kandy: [7.2906, 80.6337],
+  Matale: [7.4675, 80.6234],
+  'Nuwara Eliya': [6.9497, 80.7891],
+  Galle: [6.0535, 80.221],
+  Matara: [5.9549, 80.555],
+  Hambantota: [6.1429, 81.1212],
+  Jaffna: [9.6615, 80.0255],
+  Kilinochchi: [9.3803, 80.377],
+  Mannar: [8.981, 79.9044],
+  Mullaitivu: [9.2671, 80.8142],
+  Vavuniya: [8.7542, 80.4982],
+  Trincomalee: [8.5874, 81.2152],
+  Batticaloa: [7.731, 81.6747],
+  Ampara: [7.2975, 81.682],
+  Kurunegala: [7.4863, 80.3647],
+  Puttalam: [8.0408, 79.8394],
+  Anuradhapura: [8.3114, 80.4037],
+  Polonnaruwa: [7.9403, 81.0188],
+  Badulla: [6.9934, 81.055],
+  Monaragala: [6.8728, 81.3507],
+  Ratnapura: [6.6828, 80.3992],
+  Kegalle: [7.2513, 80.3464],
 };
 
 const STATION_DISTRICT_MAP: Record<string, string> = {
   'Nagalagam Street': 'Colombo',
   Hanwella: 'Colombo',
-  Glencourse: 'Kegalle',
+  Glencourse: 'Colombo',
   Kitulgala: 'Kegalle',
+  Kithulgala: 'Kegalle',
   Holombuwa: 'Kegalle',
   Deraniyagala: 'Kegalle',
   Norwood: 'Nuwara Eliya',
   Ratnapura: 'Ratnapura',
+  Rathnapura: 'Ratnapura',
   Ellagawa: 'Ratnapura',
   Putupaula: 'Kalutara',
   Millakanda: 'Kalutara',
+  'Kalawellawa (Millakanda)': 'Kalutara',
+  Kalawellawa: 'Kalutara',
   Magura: 'Kalutara',
   Baddegama: 'Galle',
   Thawalama: 'Galle',
   Panadugama: 'Matara',
   Pitabeddara: 'Matara',
   Thalgahagoda: 'Matara',
+  Talgahagoda: 'Matara',
   Urawa: 'Matara',
   Dunamale: 'Gampaha',
+  Badalgama: 'Gampaha',
   Moragaswewa: 'Kurunegala',
   Peradeniya: 'Kandy',
+  Nawalapitiya: 'Kandy',
   Weragantota: 'Kandy',
+  Weraganthota: 'Kandy',
   Manampitiya: 'Polonnaruwa',
   Moraketiya: 'Ratnapura',
   Thanthirimale: 'Anuradhapura',
   Katharagama: 'Monaragala',
   Kudaoya: 'Monaragala',
+  'Kuda Oya': 'Monaragala',
   Wellawaya: 'Monaragala',
+  Thanamalwila: 'Monaragala',
   Padiyathalawa: 'Ampara',
+  Ampara: 'Ampara',
   Siyambalanduwa: 'Monaragala',
   Nakkala: 'Monaragala',
   Galgamuwa: 'Kurunegala',
   Giriulla: 'Kurunegala',
   Badulla: 'Badulla',
+  Thaldena: 'Badulla',
   Horowpothana: 'Anuradhapura',
   Yakawewa: 'Anuradhapura',
-  Talgahagoda: 'Matara',
-  Kalawellawa: 'Kalutara',
+  'Yaka Wewa': 'Anuradhapura',
 };
 
 const BASIN_DISTRICT_FALLBACK: Record<string, string[]> = {
@@ -153,7 +166,83 @@ const BASIN_DISTRICT_FALLBACK: Record<string, string[]> = {
 const IRRIGATION_DIRECT_REPORTS_URL =
   'https://www.dmc.gov.lk/index.php?option=com_dmcreports&view=reports&Itemid=277&report_type_id=6&lang=en';
 
+interface DistrictGeoFeature {
+  properties?: { name?: string };
+  geometry?: {
+    type: 'Polygon' | 'MultiPolygon';
+    coordinates: number[][][] | number[][][][];
+  };
+}
+
+let cachedDistrictFeatures: DistrictGeoFeature[] | null = null;
+
+function getDistrictGeoFeatures(): DistrictGeoFeature[] {
+  if (cachedDistrictFeatures !== null) return cachedDistrictFeatures;
+  try {
+    const filePath = path.resolve(process.cwd(), 'public/data/sri-lanka-districts.geojson');
+    if (fs.existsSync(filePath)) {
+      const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8')) as {
+        features?: DistrictGeoFeature[];
+      };
+      if (Array.isArray(parsed.features)) {
+        cachedDistrictFeatures = parsed.features;
+        return cachedDistrictFeatures;
+      }
+    }
+  } catch {
+    // Fall back to centroid distance if file is unavailable
+  }
+  cachedDistrictFeatures = [];
+  return cachedDistrictFeatures;
+}
+
+function pointInRing(pt: [number, number], ring: number[][]): boolean {
+  let inside = false;
+  const [x, y] = pt;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [xi, yi] = ring[i];
+    const [xj, yj] = ring[j];
+    const intersect = yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi;
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
+
+function pointInGeometry(
+  pt: [number, number],
+  geometry: NonNullable<DistrictGeoFeature['geometry']>
+): boolean {
+  if (geometry.type === 'Polygon') {
+    const rings = geometry.coordinates as number[][][];
+    if (rings.length === 0 || !pointInRing(pt, rings[0])) return false;
+    for (let i = 1; i < rings.length; i++) {
+      if (pointInRing(pt, rings[i])) return false;
+    }
+    return true;
+  }
+  if (geometry.type === 'MultiPolygon') {
+    const polys = geometry.coordinates as number[][][][];
+    return polys.some((rings) => {
+      if (rings.length === 0 || !pointInRing(pt, rings[0])) return false;
+      for (let i = 1; i < rings.length; i++) {
+        if (pointInRing(pt, rings[i])) return false;
+      }
+      return true;
+    });
+  }
+  return false;
+}
+
 function inferNearestDistrict(lat: number, lng: number): string {
+  const features = getDistrictGeoFeatures();
+  const pt: [number, number] = [lng, lat];
+  for (const feat of features) {
+    const name = feat.properties?.name;
+    if (name && feat.geometry && pointInGeometry(pt, feat.geometry)) {
+      return name;
+    }
+  }
+
   let best = 'Colombo';
   let bestDist = Number.POSITIVE_INFINITY;
   for (const [district, [cLat, cLng]] of Object.entries(DISTRICT_CENTROIDS)) {
@@ -420,8 +509,9 @@ async function fetchIrrigationGauges(): Promise<{
     const lng = typeof rec.lng === 'number' && Number.isFinite(rec.lng) ? rec.lng : null;
 
     const district =
+      (lat !== null && lng !== null ? inferNearestDistrict(lat, lng) : null) ??
       STATION_DISTRICT_MAP[stationName] ??
-      (lat !== null && lng !== null ? inferNearestDistrict(lat, lng) : null);
+      null;
 
     let recordedAt = new Date().toISOString();
     if (typeof rec.CreationDate === 'number') {
