@@ -4,11 +4,13 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type * as LeafletNS from 'leaflet';
 import {
   AlertTriangle,
+  Anchor,
   CheckCircle2,
   Droplets,
   ExternalLink,
   Layers,
   LocateFixed,
+  Map as MapIcon,
   MapPin,
   Search,
   ShieldAlert,
@@ -31,8 +33,8 @@ import {
 } from '@/types/disaster';
 
 const SRI_LANKA_BOUNDS: [[number, number], [number, number]] = [
-  [5.85, 79.45],
-  [9.9, 81.95],
+  [5.62, 79.25],
+  [10.14, 82.22],
 ];
 
 const ADMIN_Z_ORDER: Record<string, number> = {
@@ -134,7 +136,39 @@ const LAYER_OPTIONS: { id: MapLayerFilter; label: string }[] = [
 ];
 
 type BasemapStyle = 'esri-dark' | 'esri-imagery' | 'esri-topo';
+type BoundaryMode = 'ds' | 'districts';
 type DistrictStatusLevel = AdvisorySeverity | 'none';
+
+interface DsDivisionProperties {
+  name: string;
+  district: SriLankaDistrict;
+  lat: number;
+  lng: number;
+}
+
+interface MarineSectorProperties {
+  name: string;
+  limitType?: string;
+  admin_level?: string;
+}
+
+interface MarineLimitsGeoJson extends GeoJSON.FeatureCollection {
+  outerBoundary?: GeoJSON.Feature;
+}
+
+interface DsAlertMatch {
+  severity: DistrictStatusLevel;
+  label: string;
+  reason: string;
+  sourceUrl: string;
+}
+
+interface MarineAlertMatch {
+  severity: DistrictStatusLevel;
+  headline: string;
+  reason: string;
+  sourceUrl: string;
+}
 
 interface DistrictInsight {
   district: SriLankaDistrict;
@@ -152,6 +186,7 @@ interface SearchPlaceItem {
   sublabel: string;
   district: string | null;
   coords?: [number, number];
+  zoom?: number;
 }
 
 const SEVERITY_COLORS: Record<
@@ -265,6 +300,263 @@ function matchesHazardLayer(feature: GeoHazardFeature, layer: MapLayerFilter): b
     );
   }
   return true;
+}
+
+function normalizeAdminName(name: string): string {
+  return name
+    .toLowerCase()
+    .replace(/\([^)]*\)/g, ' ')
+    .replace(/\bds\s*(office|division)?\b/g, ' ')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+function tierRankToSeverity(rank: number): AdvisorySeverity {
+  if (rank === 0) return 'severe';
+  if (rank === 1) return 'warning';
+  return 'watch';
+}
+
+function matchMarineSectorAlert(
+  sectorName: string,
+  geoFeatures: GeoHazardFeature[],
+  advisories: Advisory[],
+  activeLayer: MapLayerFilter
+): MarineAlertMatch | null {
+  if (activeLayer === 'nbro' || activeLayer === 'flood') return null;
+
+  const sectorTokens = sectorName
+    .toLowerCase()
+    .split(/\s+to\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  let best: MarineAlertMatch | null = null;
+
+  for (const f of geoFeatures) {
+    if (f.properties?.admin_level !== 'marine_zone') continue;
+    const place = String(f.properties?.place ?? '').toLowerCase();
+    const matched =
+      place === sectorName.toLowerCase() ||
+      sectorTokens.some((tok) => place.includes(tok)) ||
+      place.includes('offshore') ||
+      place.includes('deep sea') ||
+      place.includes('around the island');
+
+    if (!matched) continue;
+    const tier = classifyGeoFeatureTier(f.properties);
+    const sev = tierRankToSeverity(tier.rank);
+    if (!best || maxSeverity(best.severity as AdvisorySeverity, sev) === sev) {
+      best = {
+        severity: sev,
+        headline: `${f.properties?.hazard_label || f.properties?.hazard || 'Marine Advisory'} (${
+          f.properties?.native_level || tier.label
+        })`,
+        reason: f.properties?.reason || `${f.properties?.place ?? sectorName} coastal warning`,
+        sourceUrl: sanitizeExternalUrl(
+          f.properties?.source_url,
+          AGENCY_METADATA.meteo.directReportsUrl
+        ),
+      };
+    }
+  }
+
+  for (const adv of advisories) {
+    if (adv.source !== 'meteo') continue;
+    const text = `${adv.title} ${adv.summary}`.toLowerCase();
+    const isMarine =
+      text.includes('marine') ||
+      text.includes('sea area') ||
+      text.includes('fishermen') ||
+      text.includes('naval') ||
+      text.includes('rough sea') ||
+      text.includes('coast');
+    if (!isMarine) continue;
+
+    const matched =
+      text.includes(sectorName.toLowerCase()) ||
+      sectorTokens.some((tok) => text.includes(tok)) ||
+      text.includes('around the island') ||
+      text.includes('coastal');
+    if (!matched) continue;
+
+    if (
+      !best ||
+      maxSeverity(best.severity as AdvisorySeverity, adv.severity) === adv.severity
+    ) {
+      best = {
+        severity: adv.severity,
+        headline: adv.title,
+        reason: adv.summary ?? adv.title,
+        sourceUrl: sanitizeExternalUrl(adv.source_url, AGENCY_METADATA.meteo.directReportsUrl),
+      };
+    }
+  }
+
+  return best;
+}
+
+function createDsTooltipNode(
+  dsName: string,
+  district: string,
+  dsAlert: DsAlertMatch | undefined,
+  insight: DistrictInsight | undefined
+): HTMLElement {
+  const wrapper = document.createElement('div');
+  wrapper.className = 'space-y-0.5';
+
+  const title = document.createElement('div');
+  title.className = 'font-semibold text-slate-100';
+  title.textContent = `${dsName} DS Office`;
+  wrapper.appendChild(title);
+
+  const sub = document.createElement('div');
+  sub.className = 'text-[11px] text-slate-300';
+  const effectiveSeverity = dsAlert?.severity ?? insight?.severity ?? 'none';
+  sub.textContent = `${district} District · ${
+    dsAlert ? dsAlert.label : SEVERITY_COLORS[effectiveSeverity].label
+  }`;
+  wrapper.appendChild(sub);
+
+  return wrapper;
+}
+
+function createDsPopupNode(
+  props: DsDivisionProperties,
+  dsAlert: DsAlertMatch | undefined,
+  insight: DistrictInsight | undefined
+): HTMLElement {
+  const wrapper = document.createElement('div');
+  wrapper.className = 'space-y-1.5 min-w-[195px] max-w-[245px]';
+
+  const header = document.createElement('div');
+  header.className = 'flex items-start justify-between gap-2';
+  const title = document.createElement('span');
+  title.className = 'font-semibold text-slate-100 text-xs';
+  title.textContent = `${props.name} DS Office`;
+  header.appendChild(title);
+
+  const gps = document.createElement('span');
+  gps.className = 'font-mono text-[10px] text-slate-400 shrink-0';
+  gps.textContent = `${props.lat.toFixed(2)}°N, ${props.lng.toFixed(2)}°E`;
+  header.appendChild(gps);
+  wrapper.appendChild(header);
+
+  const distLine = document.createElement('div');
+  distLine.className = 'text-[11px] text-slate-400';
+  distLine.textContent = `Divisional Secretariat · ${props.district} District`;
+  wrapper.appendChild(distLine);
+
+  const effectiveSev = dsAlert?.severity ?? insight?.severity ?? 'none';
+  const palette = SEVERITY_COLORS[effectiveSev];
+  const badge = document.createElement('div');
+  badge.className = 'text-[11px] font-semibold';
+  badge.style.color = effectiveSev === 'none' ? '#94a3b8' : palette.stroke;
+  badge.textContent = dsAlert
+    ? dsAlert.label
+    : `${palette.label} · ${insight?.advisoryCount ?? 0} district ${
+        (insight?.advisoryCount ?? 0) === 1 ? 'advisory' : 'advisories'
+      }`;
+  wrapper.appendChild(badge);
+
+  const detailText = dsAlert?.reason ?? insight?.topTitle;
+  if (detailText) {
+    const detail = document.createElement('div');
+    detail.className = 'text-[11px] text-slate-300 leading-snug';
+    detail.textContent = detailText;
+    wrapper.appendChild(detail);
+  }
+
+  const rawUrl = dsAlert?.sourceUrl ?? insight?.topSourceUrl;
+  if (rawUrl) {
+    const safeUrl = sanitizeExternalUrl(rawUrl, AGENCY_METADATA.dmc.directReportsUrl);
+    const linkMeta = describeOfficialLink(safeUrl);
+    const link = document.createElement('a');
+    link.href = safeUrl;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    link.className =
+      'inline-flex items-center gap-1 pt-0.5 text-[11px] font-medium text-sky-400 hover:text-sky-300 underline underline-offset-2';
+    link.textContent = `${linkMeta.label} ↗`;
+    wrapper.appendChild(link);
+  }
+
+  return wrapper;
+}
+
+function createMarineTooltipNode(
+  sectorName: string,
+  limitType: string,
+  alertMatch: MarineAlertMatch | null
+): HTMLElement {
+  const wrapper = document.createElement('div');
+  wrapper.className = 'space-y-0.5';
+
+  const title = document.createElement('div');
+  title.className = 'font-semibold text-sky-200';
+  title.textContent = `Marine Zone: ${sectorName}`;
+  wrapper.appendChild(title);
+
+  const meta = document.createElement('div');
+  meta.className = 'text-[11px] text-slate-300';
+  meta.textContent = alertMatch
+    ? `${alertMatch.headline} · ${limitType}`
+    : `${limitType} · Normal Sea State Monitoring`;
+  wrapper.appendChild(meta);
+
+  return wrapper;
+}
+
+function createMarinePopupNode(
+  sectorName: string,
+  limitType: string,
+  alertMatch: MarineAlertMatch | null
+): HTMLElement {
+  const wrapper = document.createElement('div');
+  wrapper.className = 'space-y-1.5 min-w-[200px] max-w-[250px]';
+
+  const title = document.createElement('div');
+  title.className = 'font-semibold text-sky-200 text-xs';
+  title.textContent = `Coastal Marine Limit: ${sectorName}`;
+  wrapper.appendChild(title);
+
+  const sub = document.createElement('div');
+  sub.className = 'font-mono text-[10px] text-cyan-300';
+  sub.textContent = limitType;
+  wrapper.appendChild(sub);
+
+  const status = document.createElement('div');
+  status.className = 'text-[11px] font-semibold';
+  status.style.color = alertMatch
+    ? SEVERITY_COLORS[alertMatch.severity].stroke
+    : '#38bdf8';
+  status.textContent = alertMatch
+    ? alertMatch.headline
+    : 'Department of Meteorology · Routine Marine Forecast';
+  wrapper.appendChild(status);
+
+  if (alertMatch?.reason) {
+    const reason = document.createElement('div');
+    reason.className = 'text-[11px] text-slate-300 leading-snug line-clamp-4';
+    reason.textContent = alertMatch.reason;
+    wrapper.appendChild(reason);
+  }
+
+  const safeUrl = sanitizeExternalUrl(
+    alertMatch?.sourceUrl,
+    AGENCY_METADATA.meteo.directReportsUrl
+  );
+  const linkMeta = describeOfficialLink(safeUrl);
+  const link = document.createElement('a');
+  link.href = safeUrl;
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  link.className =
+    'inline-flex items-center gap-1 pt-0.5 text-[11px] font-medium text-sky-400 hover:text-sky-300 underline underline-offset-2';
+  link.textContent = `${linkMeta.label} ↗`;
+  wrapper.appendChild(link);
+
+  return wrapper;
 }
 
 function createGeoFeaturePopupNode(
@@ -473,15 +765,22 @@ export default function SriLankaAlertMap({
   const [isMapReady, setIsMapReady] = useState<boolean>(false);
   const [mapError, setMapError] = useState<string | null>(null);
   const [basemap, setBasemap] = useState<BasemapStyle>('esri-dark');
+  const [boundaryMode, setBoundaryMode] = useState<BoundaryMode>('ds');
+  const [showMarineLimits, setShowMarineLimits] = useState<boolean>(true);
   const [placeQuery, setPlaceQuery] = useState<string>('');
   const [searchFocused, setSearchFocused] = useState<boolean>(false);
   const [districtBoundaries, setDistrictBoundaries] =
     useState<GeoJSON.FeatureCollection | null>(null);
+  const [dsBoundaries, setDsBoundaries] = useState<GeoJSON.FeatureCollection | null>(null);
+  const [marineLimits, setMarineLimits] = useState<MarineLimitsGeoJson | null>(null);
 
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const leafletRef = useRef<typeof LeafletNS | null>(null);
   const mapInstanceRef = useRef<LeafletNS.Map | null>(null);
   const tileLayerRef = useRef<LeafletNS.LayerGroup | null>(null);
+  const marineLimitsLayerRef = useRef<LeafletNS.GeoJSON | null>(null);
+  const marineOuterLineRef = useRef<LeafletNS.GeoJSON | null>(null);
+  const dsDivisionLayerRef = useRef<LeafletNS.GeoJSON | null>(null);
   const baseDistrictLayerRef = useRef<LeafletNS.GeoJSON | null>(null);
   const geoHazardLayerRef = useRef<LeafletNS.GeoJSON | null>(null);
   const highlightLayerRef = useRef<LeafletNS.GeoJSON | null>(null);
@@ -567,6 +866,74 @@ export default function SriLankaAlertMap({
   const insightsRef = useRef(districtInsights);
   insightsRef.current = districtInsights;
 
+  const dsAlertLookup = useMemo(() => {
+    const lookup = new Map<string, DsAlertMatch>();
+
+    for (const f of geoFeatures) {
+      if (!matchesHazardLayer(f, activeLayer)) continue;
+      if (f.properties?.admin_level !== 'ds_division') continue;
+      const place = String(f.properties?.place ?? '');
+      const norm = normalizeAdminName(place);
+      if (!norm) continue;
+      const tier = classifyGeoFeatureTier(f.properties);
+      const sev = tierRankToSeverity(tier.rank);
+      const existing = lookup.get(norm);
+      if (
+        !existing ||
+        maxSeverity(existing.severity as AdvisorySeverity, sev) === sev
+      ) {
+        lookup.set(norm, {
+          severity: sev,
+          label: `${f.properties?.hazard_label || f.properties?.hazard || 'Hazard'} (${
+            f.properties?.native_level || tier.label
+          })`,
+          reason: f.properties?.reason || `${place} active advisory`,
+          sourceUrl: sanitizeExternalUrl(
+            f.properties?.source_url,
+            AGENCY_METADATA.nbro.directReportsUrl
+          ),
+        });
+      }
+    }
+
+    for (const adv of advisories) {
+      if (activeLayer === 'nbro' && adv.source !== 'nbro') continue;
+      if (activeLayer === 'flood' && adv.source !== 'irrigation' && adv.source !== 'dmc') continue;
+      if (activeLayer === 'weather' && adv.source !== 'meteo') continue;
+
+      const summaryText = adv.summary ?? '';
+      const match = summaryText.match(/DS Divisions?:\s*([^.;\n]+)/i);
+      if (!match) continue;
+      const names = match[1]
+        .split(/[,/]/)
+        .map((s) => normalizeAdminName(s))
+        .filter((s) => s.length >= 3);
+
+      for (const norm of names) {
+        const existing = lookup.get(norm);
+        if (
+          !existing ||
+          maxSeverity(existing.severity as AdvisorySeverity, adv.severity) === adv.severity
+        ) {
+          lookup.set(norm, {
+            severity: adv.severity,
+            label: adv.title,
+            reason: summaryText || adv.title,
+            sourceUrl: sanitizeExternalUrl(
+              adv.source_url,
+              AGENCY_METADATA.nbro.directReportsUrl
+            ),
+          });
+        }
+      }
+    }
+
+    return lookup;
+  }, [geoFeatures, advisories, activeLayer]);
+
+  const dsAlertLookupRef = useRef(dsAlertLookup);
+  dsAlertLookupRef.current = dsAlertLookup;
+
   const searchResults = useMemo<SearchPlaceItem[]>(() => {
     const q = placeQuery.trim().toLowerCase();
     if (!q) return [];
@@ -583,11 +950,62 @@ export default function SriLankaAlertMap({
           sublabel: 'District',
           district: d,
           coords: DISTRICT_CENTROID_LOOKUP.get(d),
+          zoom: 9,
         });
       }
     }
 
+    if (dsBoundaries?.features) {
+      for (const f of dsBoundaries.features) {
+        const props = f.properties as DsDivisionProperties | undefined;
+        if (!props?.name) continue;
+        if (
+          props.name.toLowerCase().includes(q) ||
+          `${props.name} ${props.district}`.toLowerCase().includes(q)
+        ) {
+          const key = `ds-${props.name}-${props.district}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          items.push({
+            id: key,
+            label: props.name,
+            sublabel: `DS Office · ${props.district}`,
+            district: props.district,
+            coords:
+              typeof props.lat === 'number' && typeof props.lng === 'number'
+                ? [props.lat, props.lng]
+                : undefined,
+            zoom: 11,
+          });
+          if (items.length >= 10) break;
+        }
+      }
+    }
+
+    if (marineLimits?.features) {
+      for (const f of marineLimits.features) {
+        const props = f.properties as MarineSectorProperties | undefined;
+        if (!props?.name) continue;
+        if (props.name.toLowerCase().includes(q) || 'marine 12 nm sea'.includes(q)) {
+          const key = `marine-${props.name}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          const ring = (f.geometry as GeoJSON.Polygon)?.coordinates?.[0];
+          const mid = ring?.[Math.floor(ring.length / 4)];
+          items.push({
+            id: key,
+            label: props.name,
+            sublabel: 'Marine Limit · 12 NM',
+            district: null,
+            coords: mid ? [mid[1], mid[0]] : undefined,
+            zoom: 9,
+          });
+        }
+      }
+    }
+
     for (const f of geoFeatures) {
+      if (items.length >= 10) break;
       const place = f.properties?.place;
       if (!place || !place.toLowerCase().includes(q)) continue;
       const dist = f.properties?.district ?? null;
@@ -602,7 +1020,6 @@ export default function SriLankaAlertMap({
         }`,
         district: dist ?? (SRI_LANKA_DISTRICTS.includes(place as SriLankaDistrict) ? place : null),
       });
-      if (items.length >= 8) break;
     }
 
     for (const g of riverGauges) {
@@ -620,11 +1037,12 @@ export default function SriLankaAlertMap({
           typeof g.lat === 'number' && typeof g.lng === 'number'
             ? [g.lat, g.lng]
             : STATION_COORDS[g.station_name],
+        zoom: 11,
       });
     }
 
     return items.slice(0, 8);
-  }, [placeQuery, geoFeatures, riverGauges]);
+  }, [placeQuery, geoFeatures, riverGauges, dsBoundaries, marineLimits]);
 
   const applyBasemapLayer = useCallback((style: BasemapStyle) => {
     const L = leafletRef.current;
@@ -703,23 +1121,210 @@ export default function SriLankaAlertMap({
     const map = mapInstanceRef.current;
     if (!L || !map) return;
 
-    // 1. Official 25-District boundary polygons (aligned directly to Esri basemap)
+    // 0. Sri Lanka 12 NM Marine Limits (9 coastal sectors + 12 NM Territorial Sea ring)
+    if (marineLimitsLayerRef.current) {
+      marineLimitsLayerRef.current.remove();
+      marineLimitsLayerRef.current = null;
+    }
+    if (marineOuterLineRef.current) {
+      marineOuterLineRef.current.remove();
+      marineOuterLineRef.current = null;
+    }
+
+    if (showMarineLimits && marineLimits && Array.isArray(marineLimits.features)) {
+      const sectorAlerts = new Map<string, MarineAlertMatch | null>();
+      for (const feat of marineLimits.features) {
+        const name = String((feat.properties as MarineSectorProperties)?.name ?? '');
+        if (name) {
+          sectorAlerts.set(name, matchMarineSectorAlert(name, geoFeatures, advisories, activeLayer));
+        }
+      }
+
+      marineLimitsLayerRef.current = L.geoJSON(marineLimits, {
+        pane: 'marineLimits',
+        style: (feature) => {
+          const name = String((feature?.properties as MarineSectorProperties)?.name ?? '');
+          const alertMatch = sectorAlerts.get(name) ?? null;
+          if (alertMatch) {
+            const palette = SEVERITY_COLORS[alertMatch.severity];
+            return {
+              color: palette.stroke,
+              fillColor: palette.fillColor,
+              weight: 1.4,
+              dashArray: '5 3',
+              fillOpacity: 0.24,
+              opacity: 0.9,
+            };
+          }
+          return {
+            color: '#0284c7',
+            fillColor: '#0ea5e9',
+            weight: 1,
+            dashArray: '4 3',
+            fillOpacity: 0.08,
+            opacity: 0.65,
+          };
+        },
+        onEachFeature: (feature, layer) => {
+          const props = (feature.properties ?? {}) as MarineSectorProperties;
+          const sectorName = props.name ?? 'Coastal Sector';
+          const limitType = props.limitType ?? '12 NM Territorial Sea Limit';
+          const alertMatch = sectorAlerts.get(sectorName) ?? null;
+
+          layer.bindTooltip(createMarineTooltipNode(sectorName, limitType, alertMatch), {
+            sticky: true,
+            direction: 'top',
+            className: 'lankawatch-tooltip',
+          });
+          layer.bindPopup(createMarinePopupNode(sectorName, limitType, alertMatch), {
+            className: 'lankawatch-popup',
+          });
+
+          layer.on({
+            mouseover: () => {
+              (layer as LeafletNS.Path).setStyle({
+                fillOpacity: alertMatch ? 0.38 : 0.2,
+                weight: 1.8,
+              });
+            },
+            mouseout: () => {
+              marineLimitsLayerRef.current?.resetStyle(layer as LeafletNS.Path);
+            },
+            click: () => {
+              setSelectedFeatureInfo(
+                `Marine Limit: ${sectorName} (${alertMatch ? alertMatch.headline : '12 NM'})`
+              );
+              setSelectedFeatureUrl(
+                alertMatch?.sourceUrl ?? AGENCY_METADATA.meteo.directReportsUrl
+              );
+            },
+          });
+        },
+      }).addTo(map);
+
+      if (marineLimits.outerBoundary) {
+        marineOuterLineRef.current = L.geoJSON(marineLimits.outerBoundary, {
+          pane: 'marineLimits',
+          interactive: false,
+          style: {
+            color: '#22d3ee',
+            weight: 1.8,
+            dashArray: '7 4',
+            opacity: 0.85,
+          },
+        }).addTo(map);
+      }
+    }
+
+    // 1. Official 330 DS Office Divisions & 25-District Boundary Polygons
+    if (dsDivisionLayerRef.current) {
+      dsDivisionLayerRef.current.remove();
+      dsDivisionLayerRef.current = null;
+    }
     if (baseDistrictLayerRef.current) {
       baseDistrictLayerRef.current.remove();
       baseDistrictLayerRef.current = null;
     }
 
-    const filteredGeoFeatures = geoFeatures.filter((f) => matchesHazardLayer(f, activeLayer));
+    // Filter out raw marine_zone wedges so they don't cut across land; coastal marineLimits handles them cleanly
+    const filteredGeoFeatures = geoFeatures.filter(
+      (f) => f.properties?.admin_level !== 'marine_zone' && matchesHazardLayer(f, activeLayer)
+    );
     const hasHighResGeo = filteredGeoFeatures.length > 0;
+    const renderDsMode =
+      boundaryMode === 'ds' && dsBoundaries && Array.isArray(dsBoundaries.features);
+
+    if (renderDsMode && dsBoundaries) {
+      dsDivisionLayerRef.current = L.geoJSON(dsBoundaries, {
+        style: (feature) => {
+          const props = feature?.properties as DsDivisionProperties | undefined;
+          const dsName = props?.name ?? '';
+          const distName = props?.district;
+          const dsAlert = dsAlertLookupRef.current.get(normalizeAdminName(dsName));
+          const insight = distName ? insightsRef.current.get(distName) : undefined;
+          const effectiveSev: DistrictStatusLevel =
+            dsAlert?.severity ?? (!hasHighResGeo ? insight?.severity ?? 'none' : 'none');
+          const palette = SEVERITY_COLORS[effectiveSev];
+          const isSelectedDist = Boolean(distName && selectedDistrictRef.current === distName);
+
+          return {
+            fillColor: palette.fillColor,
+            fillOpacity: dsAlert
+              ? Math.min(0.42, palette.fillOpacity + 0.08)
+              : isSelectedDist
+                ? 0.16
+                : effectiveSev === 'none'
+                  ? 0.05
+                  : palette.fillOpacity * 0.75,
+            color: dsAlert
+              ? palette.stroke
+              : isSelectedDist
+                ? '#38bdf8'
+                : '#475569',
+            weight: dsAlert ? 1.25 : isSelectedDist ? 1.15 : 0.75,
+            opacity: dsAlert ? 0.9 : 0.7,
+          };
+        },
+        onEachFeature: (feature, layer) => {
+          const props = feature.properties as DsDivisionProperties;
+          const dsAlert = dsAlertLookupRef.current.get(normalizeAdminName(props.name));
+          const insight = insightsRef.current.get(props.district);
+
+          layer.bindTooltip(
+            createDsTooltipNode(props.name, props.district, dsAlert, insight),
+            {
+              sticky: true,
+              direction: 'top',
+              className: 'lankawatch-tooltip',
+            }
+          );
+          layer.bindPopup(createDsPopupNode(props, dsAlert, insight), {
+            className: 'lankawatch-popup',
+          });
+
+          layer.on({
+            mouseover: () => {
+              setHoveredDistrict(props.district);
+              (layer as LeafletNS.Path).setStyle({
+                fillOpacity: 0.34,
+                weight: 1.5,
+                color: '#38bdf8',
+              });
+            },
+            mouseout: () => {
+              setHoveredDistrict((prev) => (prev === props.district ? null : prev));
+              dsDivisionLayerRef.current?.resetStyle(layer as LeafletNS.Path);
+            },
+            click: () => {
+              setSelectedFeatureInfo(`${props.name} DS Office · ${props.district} District`);
+              setSelectedFeatureUrl(dsAlert?.sourceUrl ?? insight?.topSourceUrl ?? null);
+              const current = selectedDistrictRef.current;
+              onSelectDistrictRef.current(current === props.district ? null : props.district);
+            },
+          });
+        },
+      }).addTo(map);
+    }
 
     if (districtBoundaries && Array.isArray(districtBoundaries.features)) {
       const baseLayer = L.geoJSON(districtBoundaries, {
+        interactive: !renderDsMode,
         style: (feature) => {
           const distName = feature?.properties?.name as SriLankaDistrict | undefined;
           const insight = distName ? insightsRef.current.get(distName) : undefined;
           const severity: DistrictStatusLevel = insight?.severity ?? 'none';
           const palette = SEVERITY_COLORS[severity];
           const isSelected = Boolean(distName && selectedDistrictRef.current === distName);
+
+          if (renderDsMode) {
+            return {
+              fillColor: 'transparent',
+              fillOpacity: 0,
+              color: isSelected ? '#38bdf8' : '#64748b',
+              weight: isSelected ? 2.4 : 1.45,
+              opacity: isSelected ? 0.95 : 0.78,
+            };
+          }
 
           return {
             fillColor: palette.fillColor,
@@ -744,6 +1349,7 @@ export default function SriLankaAlertMap({
           };
         },
         onEachFeature: (feature, layer) => {
+          if (renderDsMode) return;
           const distName = feature.properties?.name as SriLankaDistrict;
           const insight = insightsRef.current.get(distName);
           if (insight && !hasHighResGeo) {
@@ -974,7 +1580,17 @@ export default function SriLankaAlertMap({
         marker.addTo(group);
       }
     }
-  }, [activeLayer, districtBoundaries, geoFeatures, riverGauges]);
+  }, [
+    activeLayer,
+    advisories,
+    boundaryMode,
+    districtBoundaries,
+    dsBoundaries,
+    geoFeatures,
+    marineLimits,
+    riverGauges,
+    showMarineLimits,
+  ]);
 
   // Initialize Leaflet safely from CDN on client mount
   useEffect(() => {
@@ -1118,7 +1734,10 @@ export default function SriLankaAlertMap({
           mapEl.removeEventListener('gesturechange', onGestureChange);
         };
 
-        // Dedicated panes: non-blocking labels (450), district GPS pins (550), river gauges (600)
+        // Dedicated panes: marine limits (360), non-blocking labels (450), district GPS pins (550), river gauges (600)
+        const marinePane = map.createPane('marineLimits');
+        marinePane.style.zIndex = '360';
+
         const labelsPane = map.createPane('labels');
         labelsPane.style.zIndex = '450';
         labelsPane.style.pointerEvents = 'none';
@@ -1126,7 +1745,7 @@ export default function SriLankaAlertMap({
         const districtPinsPane = map.createPane('districtPins');
         districtPinsPane.style.zIndex = '550';
 
-        map.fitBounds(SRI_LANKA_BOUNDS, { padding: [16, 16] });
+        map.fitBounds(SRI_LANKA_BOUNDS, { padding: [14, 14] });
         mapInstanceRef.current = map;
         setMapError(null);
         setIsMapReady(true);
@@ -1141,7 +1760,7 @@ export default function SriLankaAlertMap({
         invalidateTimer = window.setTimeout(() => {
           map.invalidateSize({ animate: false });
           if (!selectedDistrictRef.current) {
-            map.fitBounds(SRI_LANKA_BOUNDS, { padding: [16, 16] });
+            map.fitBounds(SRI_LANKA_BOUNDS, { padding: [14, 14] });
           }
         }, 180);
       } catch (err) {
@@ -1161,6 +1780,18 @@ export default function SriLankaAlertMap({
       if (tileLayerRef.current) {
         tileLayerRef.current.remove();
         tileLayerRef.current = null;
+      }
+      if (marineLimitsLayerRef.current) {
+        marineLimitsLayerRef.current.remove();
+        marineLimitsLayerRef.current = null;
+      }
+      if (marineOuterLineRef.current) {
+        marineOuterLineRef.current.remove();
+        marineOuterLineRef.current = null;
+      }
+      if (dsDivisionLayerRef.current) {
+        dsDivisionLayerRef.current.remove();
+        dsDivisionLayerRef.current = null;
       }
       if (baseDistrictLayerRef.current) {
         baseDistrictLayerRef.current.remove();
@@ -1192,6 +1823,7 @@ export default function SriLankaAlertMap({
 
   useEffect(() => {
     let active = true;
+
     fetch('/data/sri-lanka-districts.geojson')
       .then((res) => (res.ok ? res.json() : null))
       .then((data: GeoJSON.FeatureCollection | null) => {
@@ -1202,6 +1834,29 @@ export default function SriLankaAlertMap({
       .catch(() => {
         // District pin points remain active even if boundary polygons fail to load
       });
+
+    fetch('/data/sri-lanka-ds-divisions.geojson')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: GeoJSON.FeatureCollection | null) => {
+        if (active && data && Array.isArray(data.features)) {
+          setDsBoundaries(data);
+        }
+      })
+      .catch(() => {
+        // Fallback to district boundaries if DS division polygons are unavailable
+      });
+
+    fetch('/data/sri-lanka-marine-limits.geojson')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: MarineLimitsGeoJson | null) => {
+        if (active && data && Array.isArray(data.features)) {
+          setMarineLimits(data);
+        }
+      })
+      .catch(() => {
+        // Marine limit overlay optional fallback
+      });
+
     return () => {
       active = false;
     };
@@ -1215,7 +1870,18 @@ export default function SriLankaAlertMap({
   useEffect(() => {
     if (!isMapReady) return;
     renderMapOverlays();
-  }, [isMapReady, renderMapOverlays, districtInsights, selectedDistrict, districtBoundaries]);
+  }, [
+    isMapReady,
+    renderMapOverlays,
+    districtInsights,
+    dsAlertLookup,
+    selectedDistrict,
+    districtBoundaries,
+    dsBoundaries,
+    marineLimits,
+    boundaryMode,
+    showMarineLimits,
+  ]);
 
   const handleResetView = () => {
     setSelectedFeatureInfo(null);
@@ -1225,7 +1891,7 @@ export default function SriLankaAlertMap({
     const map = mapInstanceRef.current;
     if (map) {
       map.invalidateSize({ animate: false });
-      map.fitBounds(SRI_LANKA_BOUNDS, { padding: [16, 16] });
+      map.fitBounds(SRI_LANKA_BOUNDS, { padding: [14, 14] });
     }
   };
 
@@ -1241,7 +1907,7 @@ export default function SriLankaAlertMap({
     }
     const map = mapInstanceRef.current;
     if (map && item.coords) {
-      map.setView(item.coords, 10, { animate: true });
+      map.setView(item.coords, item.zoom ?? 10, { animate: true });
     } else if (map && item.district) {
       const c = DISTRICT_CENTROID_LOOKUP.get(item.district);
       if (c) map.setView(c, 9, { animate: true });
@@ -1275,9 +1941,12 @@ export default function SriLankaAlertMap({
                 Live Situation Map
               </h2>
               <p className="text-[11px] text-slate-400">
-                {geoFeatures.length > 0
-                  ? `${geoFeatures.length} active spatial hazard polygons · 25 district pins`
-                  : '25 verified district pins & boundaries · Esri ArcGIS basemap'}
+                {boundaryMode === 'ds' && dsBoundaries
+                  ? `${dsBoundaries.features.length} DS Offices · 25 Districts`
+                  : '25 verified district pins & boundaries'}
+                {showMarineLimits && marineLimits
+                  ? ` · ${marineLimits.features.length} Coastal Marine Limits (12 NM)`
+                  : ''}
               </p>
             </div>
             {selectedDistrict && (
@@ -1322,6 +1991,49 @@ export default function SriLankaAlertMap({
               })}
             </div>
 
+            <div
+              role="group"
+              aria-label="Administrative division boundary mode"
+              className="flex items-center gap-0.5 p-1 bg-slate-950 border border-slate-800 rounded-lg shrink-0"
+            >
+              <button
+                type="button"
+                onClick={() => setBoundaryMode('ds')}
+                className={`px-2 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                  boundaryMode === 'ds'
+                    ? 'bg-sky-500 text-slate-950 font-semibold'
+                    : 'text-slate-300 hover:text-white hover:bg-slate-800/70'
+                }`}
+              >
+                DS Offices
+              </button>
+              <button
+                type="button"
+                onClick={() => setBoundaryMode('districts')}
+                className={`px-2 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                  boundaryMode === 'districts'
+                    ? 'bg-sky-500 text-slate-950 font-semibold'
+                    : 'text-slate-300 hover:text-white hover:bg-slate-800/70'
+                }`}
+              >
+                Districts
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setShowMarineLimits((prev) => !prev)}
+              aria-pressed={showMarineLimits}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                showMarineLimits
+                  ? 'bg-cyan-500/15 text-cyan-200 border-cyan-500/45'
+                  : 'bg-slate-950 text-slate-400 border-slate-800 hover:text-slate-200'
+              }`}
+            >
+              <Anchor className="w-3.5 h-3.5 text-cyan-400" aria-hidden="true" />
+              <span>12 NM Marine</span>
+            </button>
+
             {selectedDistrict && (
               <button
                 type="button"
@@ -1348,7 +2060,7 @@ export default function SriLankaAlertMap({
       >
         {/* Command Mode Floating Layers Panel (Left side beside zoom controls) */}
         {isCommand && !mapError && (
-          <div className="absolute left-14 top-3 z-[450] w-36 rounded-lg border border-[#2A3B54] bg-[#111B2B]/92 p-2 shadow-xl backdrop-blur-md">
+          <div className="absolute left-14 top-3 z-[450] w-44 rounded-lg border border-[#2A3B54] bg-[#111B2B]/92 p-2 shadow-xl backdrop-blur-md">
             <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-200 px-1.5 pb-1.5 border-b border-[#23334B]">
               <Layers className="w-3 h-3 text-sky-400" aria-hidden="true" />
               <span>Layers</span>
@@ -1371,6 +2083,53 @@ export default function SriLankaAlertMap({
                   </button>
                 );
               })}
+            </div>
+
+            <div className="mt-2 pt-2 border-t border-[#23334B] space-y-1.5">
+              <div className="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400 px-1">
+                <MapIcon className="w-3 h-3 text-sky-400" aria-hidden="true" />
+                <span>Divisions</span>
+              </div>
+              <div className="grid grid-cols-2 gap-1">
+                <button
+                  type="button"
+                  onClick={() => setBoundaryMode('ds')}
+                  className={`px-1.5 py-1 rounded text-[10.5px] font-medium transition-colors cursor-pointer ${
+                    boundaryMode === 'ds'
+                      ? 'bg-[#0EA5E9]/25 text-sky-200 border border-[#38BDF8]/50'
+                      : 'text-slate-300 hover:bg-[#1A283E] border border-[#23334B]'
+                  }`}
+                >
+                  DS Offices
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBoundaryMode('districts')}
+                  className={`px-1.5 py-1 rounded text-[10.5px] font-medium transition-colors cursor-pointer ${
+                    boundaryMode === 'districts'
+                      ? 'bg-[#0EA5E9]/25 text-sky-200 border border-[#38BDF8]/50'
+                      : 'text-slate-300 hover:bg-[#1A283E] border border-[#23334B]'
+                  }`}
+                >
+                  Districts
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowMarineLimits((prev) => !prev)}
+                aria-pressed={showMarineLimits}
+                className={`w-full flex items-center justify-between px-2 py-1 rounded text-[10.5px] font-medium transition-colors cursor-pointer border ${
+                  showMarineLimits
+                    ? 'bg-cyan-500/20 text-cyan-200 border-cyan-400/50'
+                    : 'text-slate-400 hover:bg-[#1A283E] hover:text-slate-200 border-[#23334B]'
+                }`}
+              >
+                <span className="inline-flex items-center gap-1">
+                  <Anchor className="w-3 h-3 text-cyan-400" aria-hidden="true" />
+                  <span>Marine Limits</span>
+                </span>
+                <span className="font-mono text-[9.5px]">{showMarineLimits ? 'ON' : 'OFF'}</span>
+              </button>
             </div>
           </div>
         )}
@@ -1398,7 +2157,7 @@ export default function SriLankaAlertMap({
                   setPlaceQuery(e.target.value);
                   setSearchFocused(true);
                 }}
-                placeholder="Search map place, river..."
+                placeholder="Search DS office, district, river..."
                 className="h-8 w-full rounded-lg border border-[#2A3B54] bg-[#0B121D]/92 pl-8 pr-3 text-xs text-slate-100 shadow-lg backdrop-blur-md placeholder:text-slate-500 focus:outline-none focus:border-sky-400"
               />
               {searchFocused && searchResults.length > 0 && (
@@ -1524,6 +2283,26 @@ export default function SriLankaAlertMap({
               <span className="h-2.5 w-2.5 rounded-full bg-emerald-500 shrink-0" aria-hidden="true" />
               <span>{isCommand ? 'Green = Normal' : 'Normal Gauge'}</span>
             </span>
+            {boundaryMode === 'ds' && (
+              <span className="inline-flex items-center gap-1.5">
+                <span
+                  className="h-2.5 w-3 rounded-[2px] border border-slate-400 bg-slate-800/70 shrink-0"
+                  aria-hidden="true"
+                />
+                <span>{isCommand ? 'DS Offices (330)' : 'DS Divisions (330)'}</span>
+              </span>
+            )}
+            {showMarineLimits && (
+              <span className="inline-flex items-center gap-1.5">
+                <span
+                  className="h-0.5 w-3 border-t-2 border-dashed border-cyan-400 shrink-0"
+                  aria-hidden="true"
+                />
+                <span className="text-cyan-200">
+                  {isCommand ? 'Marine Limit (12 NM)' : '12 NM Marine Limit'}
+                </span>
+              </span>
+            )}
           </div>
         )}
 
@@ -1605,7 +2384,7 @@ export default function SriLankaAlertMap({
             <>
               <span className="font-mono text-[11px] text-slate-400 truncate">
                 {selectedFeatureInfo ??
-                  'Click any district pin, boundary, or river gauge pin to filter alerts.'}
+                  'Click any DS office, district pin, marine limit, or river gauge.'}
               </span>
               {selectedFeatureUrl ? (
                 <a
@@ -1619,7 +2398,12 @@ export default function SriLankaAlertMap({
                 </a>
               ) : (
                 <span className="font-mono tabular-nums text-[11px] text-slate-500 shrink-0">
-                  25 Districts
+                  {boundaryMode === 'ds'
+                    ? `${dsBoundaries?.features.length ?? 330} DS Offices`
+                    : '25 Districts'}
+                  {showMarineLimits
+                    ? ` · ${marineLimits?.features.length ?? 9} Marine Limits (12 NM)`
+                    : ''}
                 </span>
               )}
             </>

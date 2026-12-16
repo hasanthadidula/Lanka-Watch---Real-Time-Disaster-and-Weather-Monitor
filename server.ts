@@ -6,8 +6,8 @@ import {
   gatherLiveFeeds,
   runCronIngest,
   verifyCronAuthorization,
-} from './lib/ingest';
-import { fetchSriLankaWeather } from './lib/weather';
+} from './lib/ingest.js';
+import { fetchSriLankaWeather } from './lib/weather.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -18,14 +18,17 @@ async function startServer() {
   const isProd = process.env.NODE_ENV === 'production';
 
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, timestamp: new Date().toISOString() });
+    res.json({ ok: true, runtime: 'node-local', timestamp: new Date().toISOString() });
   });
 
   app.get('/api/live-feeds', async (req, res) => {
     try {
       const force = req.query.refresh === '1';
       const { payload } = await gatherLiveFeeds(force);
-      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader(
+        'Cache-Control',
+        force ? 'no-store' : 'public, max-age=0, s-maxage=60, stale-while-revalidate=180'
+      );
       res.json(payload);
     } catch (error) {
       res.status(502).json({
@@ -38,7 +41,10 @@ async function startServer() {
     try {
       const city = typeof req.query.city === 'string' ? req.query.city : 'Colombo';
       const data = await fetchSriLankaWeather(city);
-      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader(
+        'Cache-Control',
+        'public, max-age=0, s-maxage=180, stale-while-revalidate=300'
+      );
       res.json(data);
     } catch (error) {
       res.status(502).json({

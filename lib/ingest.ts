@@ -2,6 +2,7 @@ import { createClient } from '@supabase/supabase-js';
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
+import { fileURLToPath } from 'url';
 import {
   SRI_LANKA_DISTRICTS,
   type Advisory,
@@ -10,7 +11,7 @@ import {
   type GeoHazardFeature,
   type RiverAlertStatus,
   type RiverGauge,
-} from '@/types/disaster';
+} from '../types/disaster.js';
 
 export interface FeedSourceStatus {
   meteo: boolean;
@@ -20,11 +21,17 @@ export interface FeedSourceStatus {
   weatherApi: boolean;
 }
 
-export interface DmcImpactMetrics {
+export interface DmcDistrictImpact {
   affectedFamilies: number;
   affectedPersons: number;
   safetyCenters: number;
   damagedHouses: number;
+}
+
+export interface DmcImpactMetrics extends DmcDistrictImpact {
+  byDistrict: Record<string, DmcDistrictImpact>;
+  sourceUrl: string | null;
+  reportedAt: string | null;
 }
 
 export interface LiveFeedPayload {
@@ -179,14 +186,20 @@ let cachedDistrictFeatures: DistrictGeoFeature[] | null = null;
 function getDistrictGeoFeatures(): DistrictGeoFeature[] {
   if (cachedDistrictFeatures !== null) return cachedDistrictFeatures;
   try {
-    const filePath = path.resolve(process.cwd(), 'public/data/sri-lanka-districts.geojson');
-    if (fs.existsSync(filePath)) {
-      const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8')) as {
-        features?: DistrictGeoFeature[];
-      };
-      if (Array.isArray(parsed.features)) {
-        cachedDistrictFeatures = parsed.features;
-        return cachedDistrictFeatures;
+    const candidates = [
+      path.resolve(process.cwd(), 'public', 'data', 'sri-lanka-districts.geojson'),
+      fileURLToPath(new URL('../public/data/sri-lanka-districts.geojson', import.meta.url)),
+      fileURLToPath(new URL('../../public/data/sri-lanka-districts.geojson', import.meta.url)),
+    ];
+    for (const filePath of candidates) {
+      if (fs.existsSync(filePath)) {
+        const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8')) as {
+          features?: DistrictGeoFeature[];
+        };
+        if (Array.isArray(parsed.features)) {
+          cachedDistrictFeatures = parsed.features;
+          return cachedDistrictFeatures;
+        }
       }
     }
   } catch {
@@ -318,94 +331,99 @@ async function fetchMeteoFeeds(): Promise<{ advisories: Advisory[]; ok: boolean 
   const advisories: Advisory[] = [];
   let ok = false;
 
-  // 1. Official Department of Meteorology CAP RSS + XML
+  // 1. Official Department of Meteorology CAP RSS + XML (parallel CAP detail fetches for serverless speed)
   try {
-    const rssRes = await fetchWithTimeout('https://was.meteo.gov.lk/cap/en/rss.xml', 7500);
+    const rssRes = await fetchWithTimeout('https://was.meteo.gov.lk/cap/en/rss.xml', 5500);
     if (rssRes.ok) {
       ok = true;
       const rssText = await rssRes.text();
       const itemMatches = [...rssText.matchAll(/<item>([\s\S]*?)<\/item>/gi)];
 
-      for (const match of itemMatches.slice(0, 6)) {
-        const itemXml = match[1];
-        const title = extractXmlTag(itemXml, 'title') ?? 'Meteorology Weather Advisory';
-        const link = extractXmlTag(itemXml, 'link');
-        const rssDesc = extractXmlTag(itemXml, 'description') ?? '';
-        const pubDateRaw = extractXmlTag(itemXml, 'pubDate');
-        const guid = extractXmlTag(itemXml, 'guid') ?? link ?? title;
-
-        let severity: AdvisorySeverity = 'advisory';
-        let fullSummary = rssDesc;
-        let districts = extractDistrictsFromText(`${title} ${rssDesc}`);
-        let publishedIso = pubDateRaw ? new Date(pubDateRaw).toISOString() : new Date().toISOString();
-
-        const isSafeMeteoCapUrl = (() => {
-          if (!link || !link.endsWith('.xml')) return false;
-          try {
-            const parsed = new URL(link);
-            return parsed.protocol === 'https:' && parsed.hostname.endsWith('meteo.gov.lk');
-          } catch {
-            return false;
+      const parsedItems = await Promise.all(
+        itemMatches.slice(0, 6).map(async (match): Promise<Advisory | null> => {
+          const itemXml = match[1];
+          const title = extractXmlTag(itemXml, 'title') ?? 'Meteorology Weather Advisory';
+          if (title.toLowerCase().includes('weather forecast')) {
+            return null;
           }
-        })();
 
-        if (isSafeMeteoCapUrl && link) {
-          try {
-            const capRes = await fetchWithTimeout(link, 6000);
-            if (capRes.ok) {
-              const capXml = await capRes.text();
-              const capSeverity = (extractXmlTag(capXml, 'severity') ?? '').toLowerCase();
-              const capHeadline = extractXmlTag(capXml, 'headline');
-              const capDesc = extractXmlTag(capXml, 'description');
-              const capArea = extractXmlTag(capXml, 'areaDesc');
-              const capSent = extractXmlTag(capXml, 'sent');
+          const link = extractXmlTag(itemXml, 'link');
+          const rssDesc = extractXmlTag(itemXml, 'description') ?? '';
+          const pubDateRaw = extractXmlTag(itemXml, 'pubDate');
+          const guid = extractXmlTag(itemXml, 'guid') ?? link ?? title;
 
-              if (capSent && !Number.isNaN(Date.parse(capSent))) {
-                publishedIso = new Date(capSent).toISOString();
-              }
+          let severity: AdvisorySeverity = 'advisory';
+          let fullSummary = rssDesc;
+          let districts = extractDistrictsFromText(`${title} ${rssDesc}`);
+          let publishedIso = pubDateRaw ? new Date(pubDateRaw).toISOString() : new Date().toISOString();
 
-              if (capSeverity === 'extreme' || title.toLowerCase().includes('red')) {
-                severity = 'severe';
-              } else if (capSeverity === 'severe' || title.toLowerCase().includes('amber')) {
-                severity = 'warning';
-              } else if (capSeverity === 'moderate' || title.toLowerCase().includes('yellow')) {
-                severity = 'watch';
-              }
-
-              const areaDistricts = capArea ? extractDistrictsFromText(capArea) : [];
-              const mergedDistricts = new Set([...districts, ...areaDistricts]);
-              districts = [...mergedDistricts];
-
-              const cleanDesc = (capDesc ?? rssDesc).replace(/^Warning Description:\s*/i, '').trim();
-              fullSummary = capHeadline ? `${capHeadline} — ${cleanDesc}` : cleanDesc;
+          const isSafeMeteoCapUrl = (() => {
+            if (!link || !link.endsWith('.xml')) return false;
+            try {
+              const parsed = new URL(link);
+              return parsed.protocol === 'https:' && parsed.hostname.endsWith('meteo.gov.lk');
+            } catch {
+              return false;
             }
-          } catch {
-            // Keep RSS details if individual CAP XML fails
+          })();
+
+          if (isSafeMeteoCapUrl && link) {
+            try {
+              const capRes = await fetchWithTimeout(link, 3500);
+              if (capRes.ok) {
+                const capXml = await capRes.text();
+                const capSeverity = (extractXmlTag(capXml, 'severity') ?? '').toLowerCase();
+                const capHeadline = extractXmlTag(capXml, 'headline');
+                const capDesc = extractXmlTag(capXml, 'description');
+                const capArea = extractXmlTag(capXml, 'areaDesc');
+                const capSent = extractXmlTag(capXml, 'sent');
+
+                if (capSent && !Number.isNaN(Date.parse(capSent))) {
+                  publishedIso = new Date(capSent).toISOString();
+                }
+
+                if (capSeverity === 'extreme' || title.toLowerCase().includes('red')) {
+                  severity = 'severe';
+                } else if (capSeverity === 'severe' || title.toLowerCase().includes('amber')) {
+                  severity = 'warning';
+                } else if (capSeverity === 'moderate' || title.toLowerCase().includes('yellow')) {
+                  severity = 'watch';
+                }
+
+                const areaDistricts = capArea ? extractDistrictsFromText(capArea) : [];
+                districts = [...new Set([...districts, ...areaDistricts])];
+
+                const cleanDesc = (capDesc ?? rssDesc).replace(/^Warning Description:\s*/i, '').trim();
+                fullSummary = capHeadline ? `${capHeadline} — ${cleanDesc}` : cleanDesc;
+              }
+            } catch {
+              // Keep RSS details if individual CAP XML fails
+            }
+          } else {
+            const lowerTitle = title.toLowerCase();
+            if (lowerTitle.includes('red')) severity = 'severe';
+            else if (lowerTitle.includes('amber')) severity = 'warning';
+            else if (lowerTitle.includes('yellow')) severity = 'watch';
           }
-        } else {
-          const lowerTitle = title.toLowerCase();
-          if (lowerTitle.includes('red')) severity = 'severe';
-          else if (lowerTitle.includes('amber')) severity = 'warning';
-          else if (lowerTitle.includes('yellow')) severity = 'watch';
-        }
 
-        if (title.toLowerCase().includes('weather forecast')) {
-          continue;
-        }
+          const capIdHash = crypto.createHash('sha256').update(guid).digest('base64url').slice(0, 20);
+          return {
+            id: `meteo-cap-${capIdHash}`,
+            source: 'meteo',
+            external_key: guid,
+            title,
+            severity,
+            districts,
+            summary: fullSummary.slice(0, 480),
+            source_url: link ?? 'https://was.meteo.gov.lk/cap/en/rss.xml',
+            published_at: publishedIso,
+            created_at: publishedIso,
+          };
+        })
+      );
 
-        const capIdHash = crypto.createHash('sha256').update(guid).digest('base64url').slice(0, 20);
-        advisories.push({
-          id: `meteo-cap-${capIdHash}`,
-          source: 'meteo',
-          external_key: guid,
-          title,
-          severity,
-          districts,
-          summary: fullSummary.slice(0, 480),
-          source_url: link ?? 'https://was.meteo.gov.lk/cap/en/rss.xml',
-          published_at: publishedIso,
-          created_at: publishedIso,
-        });
+      for (const item of parsedItems) {
+        if (item) advisories.push(item);
       }
     }
   } catch {
@@ -541,11 +559,14 @@ async function fetchIrrigationGauges(): Promise<{
     };
   };
 
+  // Kick off DMC flood reports table fetch in parallel with ArcGIS/RISE river gauges
+  const floodReportsPromise = fetchDmcReportTable(6, 277).catch(() => [] as DmcReportRow[]);
+
   // Primary: Direct Irrigation Department ArcGIS FeatureServer with GPS coordinates
   try {
     const arcUrl =
       'https://services3.arcgis.com/J7ZFXmR8rSmQ3FGf/arcgis/rest/services/gauges_2_view/FeatureServer/0/query?where=1%3D1&outFields=*&orderByFields=CreationDate+DESC&resultRecordCount=300&f=geojson';
-    const res = await fetchWithTimeout(arcUrl, 8500);
+    const res = await fetchWithTimeout(arcUrl, 5500);
     if (res.ok) {
       const geojson = (await res.json()) as {
         features?: Array<{
@@ -586,7 +607,7 @@ async function fetchIrrigationGauges(): Promise<{
   // Fallback mirror if ArcGIS failed or returned empty
   if (gauges.length === 0) {
     try {
-      const riseRes = await fetchWithTimeout('https://risesrilanka.org/api/gauges', 7500);
+      const riseRes = await fetchWithTimeout('https://risesrilanka.org/api/gauges', 5000);
       if (riseRes.ok) {
         const json = (await riseRes.json()) as {
           records?: Array<Record<string, unknown>>;
@@ -621,32 +642,28 @@ async function fetchIrrigationGauges(): Promise<{
   const elevated = gauges.filter((g) => g.alert_status !== 'Normal');
 
   // Official Irrigation Department Flood/Water Level PDF reports via DMC
-  try {
-    const floodReports = await fetchDmcReportTable(6, 277);
-    if (floodReports.length > 0) {
-      ok = true;
-      latestFloodPdfUrl = floodReports[0].pdfUrl;
-    }
-    for (const report of floodReports.slice(0, 2)) {
-      advisories.push({
-        id: `irr-dmc-${report.dateStr}-${report.timeStr.replace(':', '')}`,
-        source: 'irrigation',
-        external_key: report.pdfUrl,
-        title: `Irrigation Dept River Water Level & Rainfall Report (${report.dateStr} ${report.timeStr})`,
-        severity: elevated.some((e) => e.alert_status === 'Major Flood')
-          ? 'severe'
-          : elevated.length > 0
-            ? 'warning'
-            : 'advisory',
-        districts: [...new Set(elevated.map((e) => e.district).filter((d): d is string => Boolean(d)))],
-        summary: `Official Hydrology Division water level bulletin published at ${report.timeStr} IST on ${report.dateStr}. Open official PDF for full station-by-station hydrographs.`,
-        source_url: report.pdfUrl,
-        published_at: report.publishedIso,
-        created_at: report.publishedIso,
-      });
-    }
-  } catch {
-    // Ignore DMC flood report error
+  const floodReports = await floodReportsPromise;
+  if (floodReports.length > 0) {
+    ok = true;
+    latestFloodPdfUrl = floodReports[0].pdfUrl;
+  }
+  for (const report of floodReports.slice(0, 2)) {
+    advisories.push({
+      id: `irr-dmc-${report.dateStr}-${report.timeStr.replace(':', '')}`,
+      source: 'irrigation',
+      external_key: report.pdfUrl,
+      title: `Irrigation Dept River Water Level & Rainfall Report (${report.dateStr} ${report.timeStr})`,
+      severity: elevated.some((e) => e.alert_status === 'Major Flood')
+        ? 'severe'
+        : elevated.length > 0
+          ? 'warning'
+          : 'advisory',
+      districts: [...new Set(elevated.map((e) => e.district).filter((d): d is string => Boolean(d)))],
+      summary: `Official Hydrology Division water level bulletin published at ${report.timeStr} IST on ${report.dateStr}. Open official PDF for full station-by-station hydrographs.`,
+      source_url: report.pdfUrl,
+      published_at: report.publishedIso,
+      created_at: report.publishedIso,
+    });
   }
 
   // Synthesize live Irrigation flood advisories from elevated gauges (linking directly to latest hydrology PDF)
@@ -689,12 +706,18 @@ async function fetchNbroAndDmcFeeds(): Promise<{
   const highRainDistricts = new Map<string, { max24h: number; station: string }>();
   let latestRainObs = new Date().toISOString();
 
+  // Fetch NBRO rainfall network, NBRO Landslide PDFs, and DMC SitReps in parallel
+  const [rainResult, landslideResult, sitrepResult] = await Promise.allSettled([
+    fetchWithTimeout('https://risesrilanka.org/api/rainfall', 5500),
+    fetchDmcReportTable(5, 276),
+    fetchDmcReportTable(1, 273),
+  ]);
+
   // 1. NBRO 251-station live rainfall network (rainfall.nbro.gov.lk via RISE)
-  try {
-    const rainRes = await fetchWithTimeout('https://risesrilanka.org/api/rainfall', 7500);
-    if (rainRes.ok) {
+  if (rainResult.status === 'fulfilled' && rainResult.value.ok) {
+    try {
       nbroOk = true;
-      const rainJson = (await rainRes.json()) as {
+      const rainJson = (await rainResult.value.json()) as {
         latest_observation_at?: string;
         stations?: Array<{
           name?: string;
@@ -781,16 +804,15 @@ async function fetchNbroAndDmcFeeds(): Promise<{
           created_at: latestRainObs,
         });
       }
+    } catch {
+      // Ignore parse error
     }
-  } catch {
-    // Continue to DMC reports
   }
 
   // 2. Official DMC NBRO Landslide Early Warning PDF Reports (report_type_id=5)
-  try {
-    const landslideReports = await fetchDmcReportTable(5, 276);
-    if (landslideReports.length > 0) nbroOk = true;
-
+  if (landslideResult.status === 'fulfilled' && landslideResult.value.length > 0) {
+    nbroOk = true;
+    const landslideReports = landslideResult.value;
     const topRainDistricts = [...highRainDistricts.entries()]
       .filter(([, info]) => info.max24h >= 50)
       .sort((a, b) => b[1].max24h - a[1].max24h)
@@ -820,15 +842,12 @@ async function fetchNbroAndDmcFeeds(): Promise<{
         created_at: report.publishedIso,
       });
     }
-  } catch {
-    // Ignore
   }
 
   // 3. Official DMC Situation Reports (report_type_id=1)
-  try {
-    const sitReps = await fetchDmcReportTable(1, 273);
-    if (sitReps.length > 0) dmcOk = true;
-
+  if (sitrepResult.status === 'fulfilled' && sitrepResult.value.length > 0) {
+    dmcOk = true;
+    const sitReps = sitrepResult.value;
     const activeRainList = [...highRainDistricts.entries()]
       .filter(([, info]) => info.max24h >= 35)
       .sort((a, b) => b[1].max24h - a[1].max24h)
@@ -849,8 +868,6 @@ async function fetchNbroAndDmcFeeds(): Promise<{
         created_at: report.publishedIso,
       });
     }
-  } catch {
-    // Ignore
   }
 
   return { nbroAdvisories, dmcAdvisories, nbroOk, dmcOk };
@@ -958,6 +975,9 @@ async function fetchWeatherApiAlerts(): Promise<{
     affectedPersons: 0,
     safetyCenters: 0,
     damagedHouses: 0,
+    byDistrict: {},
+    sourceUrl: null,
+    reportedAt: null,
   };
   let rawAlertCount = 0;
   let ok = false;
@@ -1089,6 +1109,33 @@ async function fetchWeatherApiAlerts(): Promise<{
           dmcMetrics.affectedPersons += per;
           dmcMetrics.safetyCenters += cen;
           dmcMetrics.damagedHouses += dmg;
+
+          if (!dmcMetrics.sourceUrl && item.source_url) {
+            dmcMetrics.sourceUrl = item.source_url;
+          }
+          if (!dmcMetrics.reportedAt && item.issued_at) {
+            dmcMetrics.reportedAt = item.issued_at;
+          }
+
+          const distName =
+            item.district &&
+            SRI_LANKA_DISTRICTS.includes(item.district as (typeof SRI_LANKA_DISTRICTS)[number])
+              ? item.district
+              : null;
+          if (distName) {
+            const prev = dmcMetrics.byDistrict[distName] ?? {
+              affectedFamilies: 0,
+              affectedPersons: 0,
+              safetyCenters: 0,
+              damagedHouses: 0,
+            };
+            dmcMetrics.byDistrict[distName] = {
+              affectedFamilies: prev.affectedFamilies + fam,
+              affectedPersons: prev.affectedPersons + per,
+              safetyCenters: prev.safetyCenters + cen,
+              damagedHouses: prev.damagedHouses + dmg,
+            };
+          }
         }
       }
     }
@@ -1156,6 +1203,68 @@ async function fetchWeatherApiAlerts(): Promise<{
     // Gracefully fall back to direct department scrapes
   }
 
+  // Fallback for latest official DMC SitRep family counts if active alerts window rolled over
+  if (dmcMetrics.affectedFamilies === 0) {
+    try {
+      const sitrepRes = await fetchWithTimeout(
+        'https://weather-api-nine-rho.vercel.app/v1/alerts?source_system=dmc_sitrep&include_expired=true&limit=30',
+        6500
+      );
+      if (sitrepRes.ok) {
+        const sitrepJson = (await sitrepRes.json()) as { alerts?: WeatherApiAlertItem[] };
+        const sitrepAlerts = Array.isArray(sitrepJson.alerts) ? sitrepJson.alerts : [];
+        if (sitrepAlerts.length > 0) {
+          let latestTime = 0;
+          for (const a of sitrepAlerts) {
+            const t = a.issued_at ? Date.parse(a.issued_at) : 0;
+            if (!Number.isNaN(t) && t > latestTime) latestTime = t;
+          }
+          const latestBatch = sitrepAlerts.filter((a) => {
+            const t = a.issued_at ? Date.parse(a.issued_at) : 0;
+            return latestTime === 0 || Math.abs(t - latestTime) < 60_000;
+          });
+          for (const item of latestBatch) {
+            if (!item.metrics) continue;
+            const fam = Number(item.metrics.affected_families ?? 0);
+            const per = Number(item.metrics.affected_persons ?? 0);
+            const cen = Number(item.metrics.safety_centers ?? 0);
+            const dmg =
+              Number(item.metrics.houses_fully_damaged ?? 0) +
+              Number(item.metrics.houses_partially_damaged ?? 0);
+            dmcMetrics.affectedFamilies += fam;
+            dmcMetrics.affectedPersons += per;
+            dmcMetrics.safetyCenters += cen;
+            dmcMetrics.damagedHouses += dmg;
+            if (!dmcMetrics.sourceUrl && item.source_url) dmcMetrics.sourceUrl = item.source_url;
+            if (!dmcMetrics.reportedAt && item.issued_at) dmcMetrics.reportedAt = item.issued_at;
+
+            const distName =
+              item.district &&
+              SRI_LANKA_DISTRICTS.includes(item.district as (typeof SRI_LANKA_DISTRICTS)[number])
+                ? item.district
+                : null;
+            if (distName) {
+              const prev = dmcMetrics.byDistrict[distName] ?? {
+                affectedFamilies: 0,
+                affectedPersons: 0,
+                safetyCenters: 0,
+                damagedHouses: 0,
+              };
+              dmcMetrics.byDistrict[distName] = {
+                affectedFamilies: prev.affectedFamilies + fam,
+                affectedPersons: prev.affectedPersons + per,
+                safetyCenters: prev.safetyCenters + cen,
+                damagedHouses: prev.damagedHouses + dmg,
+              };
+            }
+          }
+        }
+      }
+    } catch {
+      // Ignore SitRep fallback failure
+    }
+  }
+
   return { advisories, basinPdfMap, sourceFlags, dmcMetrics, rawAlertCount, ok };
 }
 
@@ -1176,6 +1285,7 @@ async function fetchSriLankaGeoJson(): Promise<GeoHazardFeature[]> {
 let cachedPayload: LiveFeedPayload | null = null;
 let cachedRawAlertCount = 0;
 let cacheExpiresAt = 0;
+let inFlightLiveFeeds: Promise<{ payload: LiveFeedPayload; rawAlertCount: number }> | null = null;
 
 export async function gatherLiveFeeds(
   forceRefresh = false
@@ -1184,86 +1294,103 @@ export async function gatherLiveFeeds(
     return { payload: cachedPayload, rawAlertCount: cachedRawAlertCount };
   }
 
-  const [meteoRes, irrigationRes, nbroDmcRes, weatherApiRes, geoFeatures] = await Promise.all([
-    fetchMeteoFeeds(),
-    fetchIrrigationGauges(),
-    fetchNbroAndDmcFeeds(),
-    fetchWeatherApiAlerts(),
-    fetchSriLankaGeoJson(),
-  ]);
+  if (!forceRefresh && inFlightLiveFeeds) {
+    return inFlightLiveFeeds;
+  }
 
-  const parsedSourceUrls = new Set(
-    weatherApiRes.advisories
-      .map((a) => a.source_url)
-      .filter((u): u is string => Boolean(u && u.endsWith('.pdf')))
-  );
+  const work = (async () => {
+    const [meteoRes, irrigationRes, nbroDmcRes, weatherApiRes, geoFeatures] = await Promise.all([
+      fetchMeteoFeeds(),
+      fetchIrrigationGauges(),
+      fetchNbroAndDmcFeeds(),
+      fetchWeatherApiAlerts(),
+      fetchSriLankaGeoJson(),
+    ]);
 
-  // Enrich river gauges & live irrigation advisories with direct basin flood PDF links when matched
-  const enrichedGauges: RiverGauge[] = irrigationRes.gauges.map((g) => {
-    const basinKey = (g.river_basin ?? '').toLowerCase().trim();
-    const matchedPdf =
-      weatherApiRes.basinPdfMap.get(basinKey) ?? irrigationRes.latestFloodPdfUrl ?? g.source_url;
-    return {
-      ...g,
-      source_url: matchedPdf,
-    };
-  });
+    const parsedSourceUrls = new Set(
+      weatherApiRes.advisories
+        .map((a) => a.source_url)
+        .filter((u): u is string => Boolean(u && u.endsWith('.pdf')))
+    );
 
-  const enrichedIrrigationAdvisories = irrigationRes.advisories
-    .filter(
-      (a) => !a.id.startsWith('irr-dmc-') || !a.source_url || !parsedSourceUrls.has(a.source_url)
-    )
-    .map((a) => {
-      if (!a.id.startsWith('irr-live-')) return a;
-      for (const [basinKey, pdfUrl] of weatherApiRes.basinPdfMap.entries()) {
-        if (a.title.toLowerCase().includes(basinKey)) {
-          return { ...a, source_url: pdfUrl };
-        }
-      }
-      return a;
+    // Enrich river gauges & live irrigation advisories with direct basin flood PDF links when matched
+    const enrichedGauges: RiverGauge[] = irrigationRes.gauges.map((g) => {
+      const basinKey = (g.river_basin ?? '').toLowerCase().trim();
+      const matchedPdf =
+        weatherApiRes.basinPdfMap.get(basinKey) ?? irrigationRes.latestFloodPdfUrl ?? g.source_url;
+      return {
+        ...g,
+        source_url: matchedPdf,
+      };
     });
 
-  const mergedRaw = [
-    ...weatherApiRes.advisories,
-    ...meteoRes.advisories,
-    ...nbroDmcRes.nbroAdvisories.filter(
-      (a) => !a.id.startsWith('nbro-dmc-') || !a.source_url || !parsedSourceUrls.has(a.source_url)
-    ),
-    ...enrichedIrrigationAdvisories,
-    ...nbroDmcRes.dmcAdvisories.filter(
-      (a) => !a.id.startsWith('dmc-sitrep-') || !a.source_url || !parsedSourceUrls.has(a.source_url)
-    ),
-  ];
+    const enrichedIrrigationAdvisories = irrigationRes.advisories
+      .filter(
+        (a) => !a.id.startsWith('irr-dmc-') || !a.source_url || !parsedSourceUrls.has(a.source_url)
+      )
+      .map((a) => {
+        if (!a.id.startsWith('irr-live-')) return a;
+        for (const [basinKey, pdfUrl] of weatherApiRes.basinPdfMap.entries()) {
+          if (a.title.toLowerCase().includes(basinKey)) {
+            return { ...a, source_url: pdfUrl };
+          }
+        }
+        return a;
+      });
 
-  const seenIds = new Set<string>();
-  const combinedAdvisories = mergedRaw
-    .filter((item) => {
-      if (seenIds.has(item.id)) return false;
-      seenIds.add(item.id);
-      return true;
-    })
-    .sort((a, b) => new Date(b.published_at).getTime() - new Date(a.published_at).getTime());
+    const mergedRaw = [
+      ...weatherApiRes.advisories,
+      ...meteoRes.advisories,
+      ...nbroDmcRes.nbroAdvisories.filter(
+        (a) => !a.id.startsWith('nbro-dmc-') || !a.source_url || !parsedSourceUrls.has(a.source_url)
+      ),
+      ...enrichedIrrigationAdvisories,
+      ...nbroDmcRes.dmcAdvisories.filter(
+        (a) => !a.id.startsWith('dmc-sitrep-') || !a.source_url || !parsedSourceUrls.has(a.source_url)
+      ),
+    ];
 
-  const payload: LiveFeedPayload = {
-    advisories: combinedAdvisories,
-    riverGauges: enrichedGauges,
-    geoFeatures,
-    sourceStatus: {
-      meteo: meteoRes.ok || Boolean(weatherApiRes.sourceFlags.meteo),
-      dmc: nbroDmcRes.dmcOk || Boolean(weatherApiRes.sourceFlags.dmc),
-      irrigation: irrigationRes.ok || Boolean(weatherApiRes.sourceFlags.irrigation),
-      nbro: nbroDmcRes.nbroOk || Boolean(weatherApiRes.sourceFlags.nbro),
-      weatherApi: weatherApiRes.ok,
-    },
-    dmcMetrics: weatherApiRes.dmcMetrics,
-    fetchedAt: new Date().toISOString(),
-  };
+    const seenIds = new Set<string>();
+    const combinedAdvisories = mergedRaw
+      .filter((item) => {
+        if (seenIds.has(item.id)) return false;
+        seenIds.add(item.id);
+        return true;
+      })
+      .sort((a, b) => new Date(b.published_at).getTime() - new Date(a.published_at).getTime());
 
-  cachedPayload = payload;
-  cachedRawAlertCount = weatherApiRes.rawAlertCount;
-  cacheExpiresAt = Date.now() + 60_000;
+    const payload: LiveFeedPayload = {
+      advisories: combinedAdvisories,
+      riverGauges: enrichedGauges,
+      geoFeatures,
+      sourceStatus: {
+        meteo: meteoRes.ok || Boolean(weatherApiRes.sourceFlags.meteo),
+        dmc: nbroDmcRes.dmcOk || Boolean(weatherApiRes.sourceFlags.dmc),
+        irrigation: irrigationRes.ok || Boolean(weatherApiRes.sourceFlags.irrigation),
+        nbro: nbroDmcRes.nbroOk || Boolean(weatherApiRes.sourceFlags.nbro),
+        weatherApi: weatherApiRes.ok,
+      },
+      dmcMetrics: weatherApiRes.dmcMetrics,
+      fetchedAt: new Date().toISOString(),
+    };
 
-  return { payload, rawAlertCount: weatherApiRes.rawAlertCount };
+    cachedPayload = payload;
+    cachedRawAlertCount = weatherApiRes.rawAlertCount;
+    cacheExpiresAt = Date.now() + 60_000;
+
+    return { payload, rawAlertCount: weatherApiRes.rawAlertCount };
+  })();
+
+  if (!forceRefresh) {
+    inFlightLiveFeeds = work;
+  }
+  try {
+    return await work;
+  } finally {
+    if (inFlightLiveFeeds === work) {
+      inFlightLiveFeeds = null;
+    }
+  }
 }
 
 export function verifyCronAuthorization(authHeader: string | null | undefined): boolean {

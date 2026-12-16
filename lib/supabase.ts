@@ -1,5 +1,5 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import type { Advisory, RiverGauge } from '@/types/disaster';
+import type { Advisory, RiverGauge } from '../types/disaster.js';
 
 function readPublicEnv(key: 'NEXT_PUBLIC_SUPABASE_URL' | 'NEXT_PUBLIC_SUPABASE_ANON_KEY'): string {
   // Supports Next.js (process.env.NEXT_PUBLIC_*) and Vite (import.meta.env.NEXT_PUBLIC_*)

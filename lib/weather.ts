@@ -1,4 +1,4 @@
-import { SRI_LANKA_DISTRICTS, type SriLankaDistrict } from '@/types/disaster';
+import { SRI_LANKA_DISTRICTS, type SriLankaDistrict } from '../types/disaster.js';
 
 export interface CityCoordinates {
   name: SriLankaDistrict;
@@ -164,6 +164,7 @@ const FEATURED_OTHER_CITIES: SriLankaDistrict[] = [
 ];
 
 const weatherCache = new Map<string, { data: WeatherDashboardData; expiresAt: number }>();
+const inFlightWeather = new Map<string, Promise<WeatherDashboardData>>();
 
 export async function fetchSriLankaWeather(requestedCity?: string): Promise<WeatherDashboardData> {
   const normalized = (requestedCity ?? 'Colombo').trim().toLowerCase();
@@ -176,6 +177,11 @@ export async function fetchSriLankaWeather(requestedCity?: string): Promise<Weat
   const cached = weatherCache.get(cacheKey);
   if (cached && Date.now() < cached.expiresAt) {
     return cached.data;
+  }
+
+  const inflight = inFlightWeather.get(cacheKey);
+  if (inflight) {
+    return inflight;
   }
 
   const otherCityMetas = FEATURED_OTHER_CITIES.filter((n) => n !== cityMeta.name)
@@ -196,14 +202,15 @@ export async function fetchSriLankaWeather(requestedCity?: string): Promise<Weat
     `https://api.open-meteo.com/v1/forecast?latitude=${batchLats}&longitude=${batchLngs}` +
     `&current=temperature_2m,weather_code,precipitation_probability&timezone=Asia%2FColombo&forecast_days=1`;
 
-  const [primaryRes, batchRes] = await Promise.all([
-    fetch(primaryUrl, { cache: 'no-store' }),
-    fetch(batchUrl, { cache: 'no-store' }).catch(() => null),
-  ]);
+  const work = (async (): Promise<WeatherDashboardData> => {
+    const [primaryRes, batchRes] = await Promise.all([
+      fetch(primaryUrl, { cache: 'no-store', signal: AbortSignal.timeout(6500) }),
+      fetch(batchUrl, { cache: 'no-store', signal: AbortSignal.timeout(5500) }).catch(() => null),
+    ]);
 
-  if (!primaryRes.ok) {
-    throw new Error(`Weather upstream returned ${primaryRes.status}`);
-  }
+    if (!primaryRes.ok) {
+      throw new Error(`Weather upstream returned ${primaryRes.status}`);
+    }
 
   const primary = (await primaryRes.json()) as {
     current: {
@@ -360,8 +367,16 @@ export async function fetchSriLankaWeather(requestedCity?: string): Promise<Weat
     otherCities,
   };
 
-  weatherCache.set(cacheKey, { data, expiresAt: Date.now() + 180_000 });
-  return data;
+    weatherCache.set(cacheKey, { data, expiresAt: Date.now() + 180_000 });
+    return data;
+  })();
+
+  inFlightWeather.set(cacheKey, work);
+  try {
+    return await work;
+  } finally {
+    inFlightWeather.delete(cacheKey);
+  }
 }
 
 export function isValidSriLankaCity(name: string): boolean {

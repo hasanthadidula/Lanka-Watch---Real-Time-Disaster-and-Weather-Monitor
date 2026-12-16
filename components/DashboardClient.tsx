@@ -51,11 +51,17 @@ import {
 
 type ConnectionMode = 'connecting' | 'live' | 'official' | 'demo';
 
-interface DmcImpactMetrics {
+interface DmcDistrictImpact {
   affectedFamilies: number;
   affectedPersons: number;
   safetyCenters: number;
   damagedHouses: number;
+}
+
+interface DmcImpactMetrics extends DmcDistrictImpact {
+  byDistrict?: Record<string, DmcDistrictImpact>;
+  sourceUrl?: string | null;
+  reportedAt?: string | null;
 }
 
 interface LiveFeedsApiResponse {
@@ -161,6 +167,9 @@ export default function DashboardClient({
     affectedPersons: 0,
     safetyCenters: 0,
     damagedHouses: 0,
+    byDistrict: {},
+    sourceUrl: null,
+    reportedAt: null,
   });
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
@@ -613,12 +622,17 @@ export default function DashboardClient({
       {
         id: 'dmc',
         title: 'DMC Impact & Relief',
-        status: dmcStatus.label,
+        status:
+          dmcMetrics.affectedFamilies > 0
+            ? `${dmcMetrics.affectedFamilies.toLocaleString()} FAMILIES`
+            : dmcStatus.label,
         statusColor: dmcStatus.color,
         detail:
-          dmcDistricts.length > 0
-            ? `${dmcDistricts.slice(0, 3).join(', ')} (${dmcDistricts.length} districts)`
-            : 'National sitreps active',
+          dmcMetrics.affectedPersons > 0
+            ? `${dmcMetrics.affectedPersons.toLocaleString()} persons · ${dmcDistricts.length || Object.keys(dmcMetrics.byDistrict ?? {}).length} districts`
+            : dmcDistricts.length > 0
+              ? `${dmcDistricts.slice(0, 3).join(', ')} (${dmcDistricts.length} districts)`
+              : 'National sitreps active',
         iconBg: 'bg-sky-500/15 border-sky-500/35 text-sky-400',
         Icon: ShieldAlert,
         active: selectedAgency === 'dmc',
@@ -647,7 +661,23 @@ export default function DashboardClient({
         },
       },
     ];
-  }, [advisories, handleClearFilters, mapLayer, riverGauges, selectedAgency]);
+  }, [advisories, dmcMetrics, handleClearFilters, mapLayer, riverGauges, selectedAgency]);
+
+  const focusedDmcImpact = useMemo(() => {
+    if (selectedDistrict && dmcMetrics.byDistrict && dmcMetrics.byDistrict[selectedDistrict]) {
+      return {
+        ...dmcMetrics.byDistrict[selectedDistrict],
+        scopeLabel: selectedDistrict,
+      };
+    }
+    return {
+      affectedFamilies: dmcMetrics.affectedFamilies,
+      affectedPersons: dmcMetrics.affectedPersons,
+      safetyCenters: dmcMetrics.safetyCenters,
+      damagedHouses: dmcMetrics.damagedHouses,
+      scopeLabel: selectedDistrict ? `${selectedDistrict} (0 reported)` : 'Islandwide',
+    };
+  }, [dmcMetrics, selectedDistrict]);
 
   // National Summary Stats + Bottom 4 Telemetry Metrics
   const stats = useMemo(() => {
@@ -932,13 +962,30 @@ export default function DashboardClient({
 
             {/* National Situation Metrics Panel (bottom-left block) */}
             <div className="bg-[#111B2B] border border-[#23334B] rounded-xl p-3.5 space-y-2 text-xs">
-              <div className="flex items-center justify-between py-1 border-b border-[#1D2C43]">
-                <span className="inline-flex items-center gap-2 text-slate-300">
-                  <Flame className="w-3.5 h-3.5 text-red-400" aria-hidden="true" />
-                  <span>Active Advisories</span>
+              <div className="flex items-center justify-between gap-2 pb-1 border-b border-[#23334B]">
+                <span className="text-[11px] font-bold tracking-wider uppercase text-slate-300">
+                  DMC Situation Impact · {focusedDmcImpact.scopeLabel}
                 </span>
-                <span className="font-mono tabular-nums font-bold text-white">
-                  {stats.activeAdvisories}
+                {dmcMetrics.sourceUrl && (
+                  <a
+                    href={sanitizeExternalUrl(dmcMetrics.sourceUrl, AGENCY_METADATA.dmc.directReportsUrl)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-[10.5px] font-medium text-sky-400 hover:text-sky-300"
+                  >
+                    <span>SitRep PDF</span>
+                    <ExternalLink className="w-2.5 h-2.5" aria-hidden="true" />
+                  </a>
+                )}
+              </div>
+
+              <div className="flex items-center justify-between py-1 border-b border-[#1D2C43]">
+                <span className="inline-flex items-center gap-2 text-slate-200 font-medium">
+                  <Home className="w-3.5 h-3.5 text-amber-300" aria-hidden="true" />
+                  <span>Affected Families</span>
+                </span>
+                <span className="font-mono tabular-nums font-bold text-amber-300 text-sm">
+                  {focusedDmcImpact.affectedFamilies.toLocaleString()}
                 </span>
               </div>
 
@@ -948,9 +995,11 @@ export default function DashboardClient({
                   <span>Affected Persons</span>
                 </span>
                 <span className="font-mono tabular-nums font-bold text-white">
-                  {dmcMetrics.affectedPersons > 0
-                    ? dmcMetrics.affectedPersons.toLocaleString()
-                    : `${stats.riversAboveAlert} Elevated Basins`}
+                  {focusedDmcImpact.affectedPersons > 0
+                    ? focusedDmcImpact.affectedPersons.toLocaleString()
+                    : dmcMetrics.affectedPersons > 0
+                      ? '0'
+                      : `${stats.riversAboveAlert} Elevated Basins`}
                 </span>
               </div>
 
@@ -960,11 +1009,17 @@ export default function DashboardClient({
                   <span>Safety Centres Open</span>
                 </span>
                 <span className="font-mono tabular-nums font-bold text-white">
-                  {dmcMetrics.safetyCenters > 0
-                    ? dmcMetrics.safetyCenters
-                    : dmcMetrics.affectedFamilies > 0
-                      ? `${dmcMetrics.affectedFamilies.toLocaleString()} Families`
-                      : 'Active'}
+                  {focusedDmcImpact.safetyCenters.toLocaleString()}
+                </span>
+              </div>
+
+              <div className="flex items-center justify-between py-1 border-b border-[#1D2C43]">
+                <span className="inline-flex items-center gap-2 text-slate-300">
+                  <Flame className="w-3.5 h-3.5 text-red-400" aria-hidden="true" />
+                  <span>Active Advisories</span>
+                </span>
+                <span className="font-mono tabular-nums font-bold text-white">
+                  {stats.activeAdvisories}
                 </span>
               </div>
 
